@@ -1,0 +1,404 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  user_id              Int                     @id @default(autoincrement())
+  name                 String
+  email                String                  @unique
+  password_hash        String
+  role                 String
+  auth_provider        String                  @default("local")
+  login_id             String
+  google_id            String?
+  is_active            Boolean                 @default(true)
+  created_at           DateTime                @default(now())
+  assigned_activities  AdditionalActivity[]    @relation("AssignedActivityUser")
+  uploaded_attachments Attachment[]            @relation("UploadedBy")
+  activity_logs        AuditActivityLog[]
+  engagements_created  AuditEngagement[]       @relation("EngagementCreator")
+  team_assignments     EngagementTeam[]
+  item_reviews         WorkingItemReview[]     @relation("ReviewedByUser")
+  item_submissions     WorkingItemSubmission[] @relation("SubmittedBy")
+  performed_items      WorkingItem[]           @relation("PerformedBy")
+  reviewed_items       WorkingItem[]           @relation("ReviewedBy")
+  staff_profile        StaffProfile?           @relation("UserStaffProfile")
+  client_documents     ClientDocument[]        @relation("ClientDocUploader")
+  sub_items_created    SubChecklistItem[]      @relation("SubItemCreator")
+  sub_items_queried    SubChecklistItem[]      @relation("SubItemQueryBy")
+
+  @@map("users")
+}
+
+model Client {
+  client_id            Int                        @id @default(autoincrement())
+  client_name          String
+  contact_person       String?
+  email                String?
+  phone                String?
+  address              String?
+  contact_details      String                     @default("")
+  is_active            Boolean                    @default(true)
+  created_at           DateTime                   @default(now())
+  // Extended client profile (columns already present in the shared database)
+  checklist_ref        String?
+  classification_notes String?
+  constitution_type    String?
+  entity_category      String?
+  gstin                String? // primary / first GSTIN
+  legal_name           String?
+  listing_status       String?
+  msme_status          String? // "Yes" | "No"
+  nature_of_client     String? // Nature of Business (Office ERP pick list)
+  pan                  String?
+  profile_pic_key      String?
+  tan                  String?
+  timeline_extension   String?
+  trade_name           String?
+  updated_at           DateTime                   @default(now()) @updatedAt
+  // Multi-state GST registrations: [{ state_code, state, gstin, address }]
+  gst_registrations    Json                       @default("[]")
+  engagements          AuditEngagement[]
+  constitution_members ClientConstitutionMember[]
+  points_of_contact    ClientPointOfContact[]
+  documents            ClientDocument[]
+
+  @@index([constitution_type])
+  @@index([gstin])
+  @@index([nature_of_client])
+  @@map("clients")
+}
+
+model AuditType {
+  audit_type_id   Int               @id @default(autoincrement())
+  audit_name      String
+  description     String
+  is_active       Boolean           @default(true)
+  created_at      DateTime          @default(now())
+  engagements     AuditEngagement[]
+  checklist_items ChecklistItem[]
+
+  @@map("audit_types")
+}
+
+model ChecklistItem {
+  checklist_item_id    Int           @id @default(autoincrement())
+  audit_type_id        Int
+  item_ref             String
+  phase_category       String
+  procedure            String
+  accounting_reference String
+  created_at           DateTime      @default(now())
+  audit_type           AuditType     @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Cascade)
+  working_items        WorkingItem[]
+
+  @@map("checklist_items")
+}
+
+model AuditEngagement {
+  engagement_id         Int                  @id @default(autoincrement())
+  client_id             Int
+  audit_type_id         Int
+  created_by            Int
+  start_date            DateTime
+  end_date              DateTime
+  status                String               @default("Active")
+  udin                  String?
+  udin_signoff_date     DateTime?
+  udin_partner_notes    String?
+  signing_date          DateTime?
+  archival_date         DateTime?
+  created_at            DateTime             @default(now())
+  additional_activities AdditionalActivity[]
+  client_documents      ClientDocument[]
+  audit_type            AuditType            @relation(fields: [audit_type_id], references: [audit_type_id])
+  client                Client               @relation(fields: [client_id], references: [client_id], onDelete: Cascade)
+  creator               User                 @relation("EngagementCreator", fields: [created_by], references: [user_id])
+  team_members          EngagementTeam[]
+  working_items         WorkingItem[]
+
+  @@map("audit_engagements")
+}
+
+model EngagementTeam {
+  engagement_team_id Int             @id @default(autoincrement())
+  engagement_id      Int
+  user_id            Int
+  assigned_role      String
+  assigned_at        DateTime        @default(now())
+  engagement         AuditEngagement @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  user               User            @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@unique([engagement_id, user_id])
+  @@map("engagement_team")
+}
+
+model WorkingItem {
+  working_id                    Int                     @id @default(autoincrement())
+  engagement_id                 Int
+  checklist_item_id             Int
+  performed_by                  Int
+  reviewed_by                   Int?
+  accounting_reference_snapshot String
+  status                        String                  @default("Not Started")
+  observations_remarks          String?
+  working_paper_ref             String?
+  submitted_at                  DateTime?
+  created_at                    DateTime                @default(now())
+  updated_at                    DateTime                @updatedAt
+  attachments                   Attachment[]
+  reviews                       WorkingItemReview[]
+  submissions                   WorkingItemSubmission[]
+  sub_items                     SubChecklistItem[]
+  checklist_item                ChecklistItem           @relation(fields: [checklist_item_id], references: [checklist_item_id])
+  engagement                    AuditEngagement         @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  performer                     User                    @relation("PerformedBy", fields: [performed_by], references: [user_id])
+  reviewer                      User?                   @relation("ReviewedBy", fields: [reviewed_by], references: [user_id])
+
+  @@map("working_items")
+}
+
+model Attachment {
+  attachment_id Int               @id @default(autoincrement())
+  working_id    Int
+  uploaded_by   Int
+  file_name     String
+  file_url      String
+  storage_key   String
+  uploaded_at   DateTime          @default(now())
+  sub_id        Int?
+  file_size     Int?
+  mime_type     String?
+  uploader      User              @relation("UploadedBy", fields: [uploaded_by], references: [user_id])
+  working_item  WorkingItem       @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  sub_item      SubChecklistItem? @relation(fields: [sub_id], references: [sub_id], onDelete: Cascade)
+
+  @@index([sub_id])
+  @@map("attachments")
+}
+
+model WorkingItemSubmission {
+  submission_id    Int         @id @default(autoincrement())
+  working_id       Int
+  submitted_by     Int
+  submitted_at     DateTime    @default(now())
+  submission_notes String?
+  submitter        User        @relation("SubmittedBy", fields: [submitted_by], references: [user_id])
+  working_item     WorkingItem @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+
+  @@map("working_item_submissions")
+}
+
+model WorkingItemReview {
+  review_id       Int         @id @default(autoincrement())
+  working_id      Int
+  reviewer_id     Int
+  decision        String
+  review_comments String
+  reviewed_at     DateTime    @default(now())
+  reviewer        User        @relation("ReviewedByUser", fields: [reviewer_id], references: [user_id])
+  working_item    WorkingItem @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+
+  @@map("working_item_reviews")
+}
+
+model AdditionalActivity {
+  activity_id   Int              @id @default(autoincrement())
+  engagement_id Int?
+  activity_name String
+  description   String
+  mode          String           @default("task")
+  status        String           @default("Pending")
+  assigned_to   Int?
+  completed_at  DateTime?
+  assignee      User?            @relation("AssignedActivityUser", fields: [assigned_to], references: [user_id])
+  engagement    AuditEngagement? @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+
+  @@map("additional_activities")
+}
+
+model AuditActivityLog {
+  log_id      Int      @id @default(autoincrement())
+  actor_id    Int
+  action      String
+  entity_type String
+  entity_id   Int
+  details     String?
+  timestamp   DateTime @default(now())
+  actor       User     @relation(fields: [actor_id], references: [user_id])
+
+  @@map("audit_activity_logs")
+}
+
+model StaffProfile {
+  staff_id        Int      @id @default(autoincrement())
+  user_id         Int?     @unique
+  emp_code        String   @unique
+  id_type         String   @default("Temp") // "Temp" | "Permanent"
+  approval_status String   @default("Pending") // "Pending" | "Approved" | "Deleted" | "Review"
+  temp_expires_at DateTime
+
+  // Personal Information
+  first_name      String
+  last_name       String
+  gender          String
+  age             Int
+  marital_status  String
+  qualification   String
+  profile_pic_url String?
+
+  // KYC & Certificates
+  aadhar_number       String
+  aadhar_doc_url      String?
+  pan_number          String
+  pan_doc_url         String?
+  certificate_doc_url String?
+
+  // Addresses
+  current_address   String
+  permanent_address String
+
+  // Bank Details
+  bank_account_no      String
+  ifsc_code            String
+  branch_name          String
+  cancelled_cheque_url String?
+
+  // Designation, Nature & Reporting
+  designation        String
+  nature_of_employee String
+  whom_to_report     Json   @default("[]") // multi-select array of reporting managers
+
+  // References (1 or more)
+  references Json @default("[]") // array of { name, mobile, email, address, message }
+
+  // Remark & Official Onboarding Section (Admin Approval)
+  employment_type              String? // "On site" | "Off site"
+  agreed_salary                String?
+  committed_increment_timeline String?
+  committed_increment_amount   String?
+  official_email_app           String?
+  official_mobile              String?
+  official_email               String?
+  joining_letter_url           String?
+  offer_letter_url             String?
+  memo_misconduct_url          String?
+  admin_remarks                String?
+
+  created_by  Int?
+  approved_by Int?
+  approved_at DateTime?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @updatedAt
+
+  user User? @relation("UserStaffProfile", fields: [user_id], references: [user_id], onDelete: SetNull)
+
+  @@map("staff_profiles")
+}
+
+// Sub-checklist points of a working item (engagement-level checklist row).
+// is_default = point parsed from the master checklist procedure (cannot be modified or removed).
+model SubChecklistItem {
+  sub_id               Int          @id @default(autoincrement())
+  working_id           Int
+  sno                  Int
+  description          String
+  is_default           Boolean      @default(false)
+  status               String       @default("Not Started")
+  working_paper_ref    String?
+  observations_remarks String?
+  query_comment        String?
+  query_by             Int?
+  query_at             DateTime?
+  created_by           Int?
+  created_at           DateTime     @default(now())
+  updated_at           DateTime     @updatedAt
+  working_item         WorkingItem  @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  creator              User?        @relation("SubItemCreator", fields: [created_by], references: [user_id], onDelete: SetNull)
+  query_user           User?        @relation("SubItemQueryBy", fields: [query_by], references: [user_id], onDelete: SetNull)
+  attachments          Attachment[]
+
+  @@index([working_id])
+  @@map("sub_checklist_items")
+}
+
+// Client-wise documents: registration certificates (AOA / MOA / Others) and
+// unstructured working-paper documents attached in the Working module.
+model ClientDocument {
+  document_id   Int              @id @default(autoincrement())
+  client_id     Int
+  uploaded_by   Int
+  document_name String
+  document_type String // AOA | MOA | Others | Working Document
+  file_name     String
+  storage_key   String
+  mime_type     String?
+  file_size     Int?
+  uploaded_at   DateTime         @default(now())
+  expiry_date   DateTime?
+  category      String           @default("Registration") // "Registration" | "Working"
+  other_specify String?
+  engagement_id Int?
+  client        Client           @relation(fields: [client_id], references: [client_id], onDelete: Cascade)
+  uploader      User             @relation("ClientDocUploader", fields: [uploaded_by], references: [user_id])
+  engagement    AuditEngagement? @relation(fields: [engagement_id], references: [engagement_id], onDelete: SetNull)
+
+  @@index([client_id])
+  @@index([document_type])
+  @@index([uploaded_by])
+  @@map("client_documents")
+}
+
+model ClientPointOfContact {
+  poc_id     Int      @id @default(autoincrement())
+  client_id  Int
+  name       String
+  mobile     String?
+  email      String?
+  address    String?
+  is_primary Boolean  @default(false)
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+  client     Client   @relation(fields: [client_id], references: [client_id], onDelete: Cascade)
+
+  @@index([client_id])
+  @@index([client_id, is_primary])
+  @@map("client_points_of_contact")
+}
+
+model ClientConstitutionMember {
+  member_id       Int      @id @default(autoincrement())
+  client_id       Int
+  member_role     String
+  name            String
+  mobile          String?
+  email           String?
+  address         String?
+  pan             String?
+  aadhar          String?
+  profile_pic_key String?
+  is_alternative  Boolean  @default(false)
+  created_at      DateTime @default(now())
+  updated_at      DateTime @default(now()) @updatedAt
+  client          Client   @relation(fields: [client_id], references: [client_id], onDelete: Cascade)
+
+  @@index([client_id])
+  @@index([member_role])
+  @@map("client_constitution_members")
+}
+
+// Editable firm / workspace settings (My Profile & Workspace)
+model AppSetting {
+  key        String   @id
+  value      String
+  updated_by Int?
+  updated_at DateTime @updatedAt
+
+  @@map("app_settings")
+}

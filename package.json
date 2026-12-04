@@ -1,0 +1,35 @@
+{
+  "name": "audit-financial-file-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "server",
+    "client",
+    "shared"
+  ],
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:server": "npm --prefix server run build",
+    "build:client": "npm --prefix client run build",
+    "build": "npm run build:server && npm run build:client",
+    "db:push": "npm --prefix server run db:push",
+    "db:seed": "npm --prefix server run db:seed",
+    "test:server": "npm --prefix server run test",
+    "start": "node server/dist/server/src/server.js"
+  },
+  "keywords": [
+    "audit",
+    "financial",
+    "file-management",
+    "sebi-lodr",
+    "sre-2410"
+  ],
+  "author": "AuditFlow Systems",
+  "license": "ISC",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.11",
+    "@netlify/functions": "^6.1.2",
+    "serverless-http": "^4.0.0"
+  }
+}

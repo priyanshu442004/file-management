@@ -1,0 +1,270 @@
+export type UserRole =
+  | 'Super Admin'
+  | 'Admin'
+  | 'Partner'
+  | 'Quality Partner'
+  | 'Manager'
+  | 'Senior'
+  | 'Article Trainee';
+
+// Firm designations (client-confirmed): Partner, Manager, Senior, Article Trainees, Quality Partner
+export const DESIGNATION_ROLES: UserRole[] = [
+  'Partner',
+  'Quality Partner',
+  'Manager',
+  'Senior',
+  'Article Trainee',
+];
+
+export const ALL_ROLES: UserRole[] = ['Super Admin', 'Admin', ...DESIGNATION_ROLES];
+
+// Can register clients, create engagements and assign teams
+export const MANAGEMENT_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner', 'Manager'];
+
+// Can write review comments in the Query Sheet
+export const REVIEWER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner', 'Manager', 'Senior'];
+
+// Partner-only engagement information (Signing Date, Archival Date, UDIN sign-off)
+export const PARTNER_ROLES: UserRole[] = ['Super Admin', 'Partner', 'Quality Partner'];
+
+// Staff onboarding & user provisioning
+export const STAFF_MANAGER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Manager'];
+
+// Audit Trail visibility
+export const AUDIT_TRAIL_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner'];
+
+export const hasRole = (role: string | undefined | null, allowed: UserRole[]): boolean =>
+  !!role && allowed.includes(role as UserRole);
+
+// Legacy role names (pre Nov-2026) -> current designations
+export const LEGACY_ROLE_MAP: Record<string, UserRole> = {
+  'Engagement Partner': 'Partner',
+  'Engagement Lead': 'Manager',
+  'Reviewer': 'Senior',
+  'Performer': 'Article Trainee',
+};
+
+export const ROLE_HIERARCHY: Record<UserRole, number> = {
+  'Super Admin': 1,
+  'Admin': 2,
+  'Partner': 3,
+  'Quality Partner': 3,
+  'Manager': 4,
+  'Senior': 5,
+  'Article Trainee': 6,
+};
+
+// Returns roles visible to a given role strictly following downward hierarchy
+export const getVisibleSubordinateRoles = (role: UserRole): UserRole[] => {
+  if (role === 'Super Admin') return [...ALL_ROLES];
+  if (role === 'Admin') return [...DESIGNATION_ROLES];
+  if (role === 'Partner' || role === 'Quality Partner') return ['Manager', 'Senior', 'Article Trainee'];
+  if (role === 'Manager') return ['Senior', 'Article Trainee'];
+  return ['Article Trainee'];
+};
+
+export type WorkingItemStatus = 'Not Started' | 'Started' | 'In Progress' | 'Pending' | 'Completed';
+
+export type ReviewDecision = 'Approved' | 'Returned' | 'Requires Clarification';
+
+export type AdditionalActivityMode = 'task' | 'working_item' | 'optional';
+
+export interface UserDTO {
+  user_id: number;
+  name: string;
+  email: string;
+  role: UserRole;
+  auth_provider: string;
+  login_id: string;
+  google_id?: string | null;
+  is_active?: boolean;
+  created_at: string;
+}
+
+export interface ClientDTO {
+  client_id: number;
+  client_name: string;
+  contact_person?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  contact_details: string;
+  is_active?: boolean;
+  created_at: string;
+  _count?: {
+    engagements: number;
+  };
+}
+
+export interface AuditTypeDTO {
+  audit_type_id: number;
+  audit_name: string;
+  description: string;
+  is_active: boolean;
+  _count?: {
+    checklist_items: number;
+    engagements: number;
+  };
+}
+
+export interface ChecklistItemDTO {
+  checklist_item_id: number;
+  audit_type_id: number;
+  item_ref: string;
+  phase_category: string;
+  procedure: string;
+  accounting_reference: string;
+}
+
+export interface EngagementTeamMemberDTO {
+  engagement_team_id: number;
+  engagement_id: number;
+  user_id: number;
+  assigned_role: string;
+  assigned_at: string;
+  user: UserDTO;
+}
+
+export interface AttachmentDTO {
+  attachment_id: number;
+  working_id: number;
+  uploaded_by: number;
+  file_name: string;
+  file_url: string;
+  storage_key: string;
+  uploaded_at: string;
+  uploader?: {
+    user_id: number;
+    name: string;
+    role: string;
+  };
+}
+
+export interface WorkingItemReviewDTO {
+  review_id: number;
+  working_id: number;
+  reviewer_id: number;
+  decision: ReviewDecision;
+  review_comments: string;
+  reviewed_at: string;
+  reviewer?: UserDTO;
+}
+
+export interface WorkingItemSubmissionDTO {
+  submission_id: number;
+  working_id: number;
+  submitted_by: number;
+  submitted_at: string;
+  submission_notes: string | null;
+  submitter?: UserDTO;
+}
+
+export interface WorkingItemDTO {
+  working_id: number;
+  engagement_id: number;
+  checklist_item_id: number;
+  performed_by: number;
+  reviewed_by: number | null;
+  accounting_reference_snapshot: string;
+  status: WorkingItemStatus;
+  observations_remarks: string | null;
+  working_paper_ref?: string | null;
+  submitted_at: string | null;
+  checklist_item: ChecklistItemDTO;
+  performer?: UserDTO;
+  reviewer?: UserDTO | null;
+  attachments?: AttachmentDTO[];
+  submissions?: WorkingItemSubmissionDTO[];
+  reviews?: WorkingItemReviewDTO[];
+}
+
+export interface AuditEngagementDTO {
+  engagement_id: number;
+  client_id: number;
+  audit_type_id: number;
+  created_by: number;
+  start_date: string;
+  end_date: string;
+  status: string;
+  durationDays?: number;
+  udin?: string | null;
+  udin_signoff_date?: string | null;
+  udin_partner_notes?: string | null;
+  client: ClientDTO;
+  audit_type: AuditTypeDTO;
+  creator?: UserDTO;
+  team_members?: EngagementTeamMemberDTO[];
+  working_items?: WorkingItemDTO[];
+  stats?: {
+    total: number;
+    completedOrPending: number;
+    inProgress: number;
+    started: number;
+    notStarted: number;
+    percent: number;
+  };
+}
+
+export interface AdditionalActivityDTO {
+  activity_id: number;
+  engagement_id?: number | null;
+  activity_name: string;
+  description: string;
+  mode: AdditionalActivityMode;
+  status: string;
+  assigned_to?: number | null;
+  completed_at?: string | null;
+}
+
+export interface AuditActivityLogDTO {
+  log_id: number;
+  actor_id: number;
+  action: string;
+  entity_type: string;
+  entity_id: number;
+  details?: string | null;
+  timestamp: string;
+  actor?: UserDTO;
+}
+
+// 7 Original Excel Categories
+export const ORIGINAL_EXCEL_CATEGORIES = [
+  'Pre-Engagement & Planning',
+  'Inquiries & General Procedures',
+  'Analytical Procedures',
+  'Statement of Profit & Loss (P&L) Procedures',
+  'Balance Sheet (Statement of Assets & Liabilities) Procedures',
+  'SEBI LODR Regulatory & Specific Disclosures',
+  'Completion & Reporting',
+] as const;
+
+// 5 High-Level Blueprint Phases
+export const BLUEPRINT_PHASES = [
+  'Phase 1: Planning',
+  'Phase 2: Inquiries & Analytics',
+  'Phase 3: Financial Statements',
+  'Phase 4: SEBI LODR Disclosures',
+  'Phase 5: Completion & Reporting',
+] as const;
+
+// Strict category-to-phase mapping
+export const CATEGORY_TO_PHASE_MAP: Record<string, string> = {
+  'Pre-Engagement & Planning': 'Phase 1: Planning',
+  'Inquiries & General Procedures': 'Phase 2: Inquiries & Analytics',
+  'Analytical Procedures': 'Phase 2: Inquiries & Analytics',
+  'Statement of Profit & Loss (P&L) Procedures': 'Phase 3: Financial Statements',
+  'Balance Sheet (Statement of Assets & Liabilities) Procedures': 'Phase 3: Financial Statements',
+  'SEBI LODR Regulatory & Specific Disclosures': 'Phase 4: SEBI LODR Disclosures',
+  'Completion & Reporting': 'Phase 5: Completion & Reporting',
+};
+
+// Strict Execution Statuses
+export const STRICT_STATUSES: WorkingItemStatus[] = [
+  'Not Started',
+  'Started',
+  'In Progress',
+  'Pending',
+  'Completed',
+];
+
+export const MAX_WORKING_DAYS = 45;

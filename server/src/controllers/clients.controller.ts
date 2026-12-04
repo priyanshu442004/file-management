@@ -1,0 +1,516 @@
+import { Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { AuthenticatedRequest } from '../middleware/auth';
+import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
+
+const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
+const REGISTRATION_DOC_TYPES = ['AOA', 'MOA', 'Others'];
+
+const clientInclude = {
+  _count: { select: { engagements: true, documents: true } },
+  points_of_contact: { orderBy: [{ is_primary: 'desc' as const }, { poc_id: 'asc' as const }] },
+  engagements: {
+    select: {
+      engagement_id: true,
+      status: true,
+      start_date: true,
+      end_date: true,
+      audit_type: { select: { audit_name: true } },
+    },
+  },
+};
+
+const withPictureUrl = (c: any) => ({
+  ...c,
+  profile_pic_url: c.profile_pic_key ? `/uploads/${c.profile_pic_key}` : null,
+});
+
+const parseArray = (val: any): any[] => {
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+type Contact = { name: string; mobile?: string; email?: string; address?: string; is_primary?: boolean };
+type GstReg = { state_code?: string; state?: string; gstin: string; address?: string };
+
+const normalizeContacts = (raw: any): { contacts: Contact[]; error?: string } => {
+  const contacts: Contact[] = parseArray(raw)
+    .map((c: any) => ({
+      name: String(c?.name || '').trim(),
+      mobile: String(c?.mobile || '').trim(),
+      email: String(c?.email || '').trim().toLowerCase(),
+      address: String(c?.address || '').trim(),
+      is_primary: Boolean(c?.is_primary),
+    }))
+    .filter((c) => c.name);
+
+  if (contacts.length === 0) return { contacts, error: 'Add at least one point of contact.' };
+
+  // Exactly one primary contact
+  const primaryIdx = contacts.findIndex((c) => c.is_primary);
+  contacts.forEach((c, i) => (c.is_primary = i === (primaryIdx >= 0 ? primaryIdx : 0)));
+  return { contacts };
+};
+
+const normalizeGst = (raw: any): { regs: GstReg[]; error?: string } => {
+  const regs: GstReg[] = parseArray(raw)
+    .map((g: any) => ({
+      state_code: String(g?.state_code || '').trim(),
+      state: String(g?.state || '').trim(),
+      gstin: String(g?.gstin || '').trim().toUpperCase(),
+      address: String(g?.address || '').trim(),
+    }))
+    .filter((g) => g.gstin || g.state);
+
+  for (const g of regs) {
+    if (!g.gstin) return { regs, error: `GSTIN is required for ${g.state || 'each selected state'}.` };
+    if (!GSTIN_REGEX.test(g.gstin)) return { regs, error: `GSTIN "${g.gstin}" is not a valid 15-character GSTIN.` };
+    if (!g.state_code) g.state_code = g.gstin.slice(0, 2);
+  }
+  const seen = new Set<string>();
+  for (const g of regs) {
+    if (seen.has(g.gstin)) return { regs, error: `GSTIN ${g.gstin} is entered more than once.` };
+    seen.add(g.gstin);
+  }
+  return { regs };
+};
+
+const buildClientData = (body: any, contacts: Contact[], regs: GstReg[]) => {
+  const primary = contacts.find((c) => c.is_primary) || contacts[0];
+  return {
+    client_name: String(body.client_name || '').trim(),
+    nature_of_client: body.nature_of_client ? String(body.nature_of_client).trim() : null,
+    msme_status: body.msme_status === 'Yes' ? 'Yes' : 'No',
+    pan: body.pan ? String(body.pan).trim().toUpperCase() : null,
+    address: body.address ? String(body.address).trim() : null,
+    gst_registrations: regs as any,
+    gstin: regs[0]?.gstin || null,
+    // legacy summary columns used by cards / other modules
+    contact_person: primary?.name || null,
+    email: primary?.email || null,
+    phone: primary?.mobile || null,
+    contact_details: primary ? [primary.name, primary.mobile, primary.email].filter(Boolean).join(' • ') : '',
+  };
+};
+
+export const listClients = async (_req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clients = await prisma.client.findMany({
+      include: clientInclude,
+      orderBy: { created_at: 'desc' },
+    });
+    res.json({ success: true, data: clients.map(withPictureUrl) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const getClientById = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+    const client = await prisma.client.findUnique({
+      where: { client_id: clientId },
+      include: {
+        ...clientInclude,
+        documents: {
+          where: { category: 'Registration' },
+          orderBy: { uploaded_at: 'desc' },
+          include: { uploader: { select: { user_id: true, name: true } } },
+        },
+      },
+    });
+
+    if (!client) {
+      res.status(404).json({ error: 'Client not found.' });
+      return;
+    }
+    res.json({ success: true, data: withPictureUrl(client) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const createClient = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const body = req.body || {};
+    if (!String(body.client_name || '').trim()) {
+      res.status(400).json({ error: 'Company / Entity name is required.' });
+      return;
+    }
+    if (!String(body.nature_of_client || '').trim()) {
+      res.status(400).json({ error: 'Nature of Business is required.' });
+      return;
+    }
+
+    const { contacts, error: cErr } = normalizeContacts(body.points_of_contact);
+    if (cErr) {
+      res.status(400).json({ error: cErr });
+      return;
+    }
+    const { regs, error: gErr } = normalizeGst(body.gst_registrations);
+    if (gErr) {
+      res.status(400).json({ error: gErr });
+      return;
+    }
+
+    const newClient = await prisma.client.create({
+      data: {
+        ...buildClientData(body, contacts, regs),
+        points_of_contact: { create: contacts.map((c) => ({ ...c, is_primary: !!c.is_primary })) },
+      },
+      include: clientInclude,
+    });
+
+    if (req.user) {
+      await prisma.auditActivityLog.create({
+        data: {
+          actor_id: req.user.user_id,
+          action: 'CREATE_CLIENT',
+          entity_type: 'Client',
+          entity_id: newClient.client_id,
+          details: `Client registered: ${newClient.client_name} (${regs.length} GST registration(s), ${contacts.length} contact(s)).`,
+        },
+      });
+    }
+
+    res.status(201).json({ success: true, data: withPictureUrl(newClient) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+export const updateClient = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+    const body = req.body || {};
+
+    const existing = await prisma.client.findUnique({ where: { client_id: clientId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Client not found.' });
+      return;
+    }
+
+    // Simple activate / deactivate toggle
+    if (Object.keys(body).length === 1 && typeof body.is_active === 'boolean') {
+      const updated = await prisma.client.update({
+        where: { client_id: clientId },
+        data: { is_active: body.is_active },
+        include: clientInclude,
+      });
+      res.json({ success: true, data: withPictureUrl(updated) });
+      return;
+    }
+
+    if (!String(body.client_name || '').trim()) {
+      res.status(400).json({ error: 'Company / Entity name is required.' });
+      return;
+    }
+    const { contacts, error: cErr } = normalizeContacts(body.points_of_contact);
+    if (cErr) {
+      res.status(400).json({ error: cErr });
+      return;
+    }
+    const { regs, error: gErr } = normalizeGst(body.gst_registrations);
+    if (gErr) {
+      res.status(400).json({ error: gErr });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.clientPointOfContact.deleteMany({ where: { client_id: clientId } });
+      return tx.client.update({
+        where: { client_id: clientId },
+        data: {
+          ...buildClientData(body, contacts, regs),
+          points_of_contact: { create: contacts.map((c) => ({ ...c, is_primary: !!c.is_primary })) },
+        },
+        include: clientInclude,
+      });
+    });
+
+    if (req.user) {
+      await prisma.auditActivityLog.create({
+        data: {
+          actor_id: req.user.user_id,
+          action: 'UPDATE_CLIENT',
+          entity_type: 'Client',
+          entity_id: clientId,
+          details: `Client updated: ${updated.client_name}.`,
+        },
+      });
+    }
+
+    res.json({ success: true, data: withPictureUrl(updated) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /clients/:id/picture  (multipart: picture)
+export const uploadClientPicture = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: 'No picture uploaded.' });
+      return;
+    }
+    if (!(file.mimetype || '').startsWith('image/')) {
+      res.status(400).json({ error: 'Client picture must be an image file.' });
+      return;
+    }
+    const existing = await prisma.client.findUnique({ where: { client_id: clientId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Client not found.' });
+      return;
+    }
+
+    const key = await persistUploadedFile(file);
+    if (existing.profile_pic_key) {
+      await removeUploadedFile(existing.profile_pic_key).catch(() => undefined);
+    }
+    const updated = await prisma.client.update({
+      where: { client_id: clientId },
+      data: { profile_pic_key: key },
+    });
+    res.json({ success: true, data: withPictureUrl(updated) });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Client documents (Registration certificates & Working-module documents)
+// ---------------------------------------------------------------------------
+
+// GET /clients/:id/documents?category=Registration|Working
+export const listClientDocuments = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+    const where: any = { client_id: clientId };
+    if (req.query.category) where.category = String(req.query.category);
+
+    const docs = await prisma.clientDocument.findMany({
+      where,
+      orderBy: { uploaded_at: 'desc' },
+      include: {
+        uploader: { select: { user_id: true, name: true, role: true } },
+        engagement: { select: { engagement_id: true, audit_type: { select: { audit_name: true } } } },
+      },
+    });
+    res.json({ success: true, data: docs });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /clients/:id/documents  (multipart: files[], category, document_type, other_specify, engagement_id)
+export const uploadClientDocuments = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      res.status(400).json({ error: 'Select at least one file to upload.' });
+      return;
+    }
+
+    const client = await prisma.client.findUnique({ where: { client_id: clientId } });
+    if (!client) {
+      res.status(404).json({ error: 'Client not found.' });
+      return;
+    }
+
+    const category = req.body.category === 'Working' ? 'Working' : 'Registration';
+    let documentType = String(req.body.document_type || '').trim();
+    const otherSpecify = String(req.body.other_specify || '').trim();
+    const engagementId = req.body.engagement_id ? parseInt(req.body.engagement_id, 10) : null;
+
+    if (category === 'Registration') {
+      if (!REGISTRATION_DOC_TYPES.includes(documentType)) {
+        res.status(400).json({ error: 'Document type must be AOA, MOA or Others.' });
+        return;
+      }
+      if (documentType === 'Others' && !otherSpecify) {
+        res.status(400).json({ error: 'Please specify the document for "Others".' });
+        return;
+      }
+    } else {
+      documentType = documentType || 'Working Document';
+    }
+
+    const created = [];
+    for (const file of files) {
+      const key = await persistUploadedFile(file);
+      const doc = await prisma.clientDocument.create({
+        data: {
+          client_id: clientId,
+          uploaded_by: req.user?.user_id || 1,
+          category,
+          document_type: documentType,
+          other_specify: otherSpecify || null,
+          document_name:
+            category === 'Registration'
+              ? documentType === 'Others'
+                ? otherSpecify
+                : documentType
+              : file.originalname,
+          file_name: file.originalname,
+          storage_key: key,
+          mime_type: file.mimetype || null,
+          file_size: file.size || null,
+          engagement_id: engagementId || null,
+        },
+        include: { uploader: { select: { user_id: true, name: true, role: true } } },
+      });
+      created.push(doc);
+    }
+
+    if (req.user) {
+      await prisma.auditActivityLog.create({
+        data: {
+          actor_id: req.user.user_id,
+          action: 'UPLOAD_CLIENT_DOCUMENT',
+          entity_type: 'Client',
+          entity_id: clientId,
+          details: `Uploaded ${created.length} ${category.toLowerCase()} document(s) for ${client.client_name}: ${created
+            .map((d) => d.file_name)
+            .join(', ')}.`,
+        },
+      });
+    }
+
+    res.status(201).json({ success: true, data: created });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// GET /client-documents/:docId/download  (auth header required)
+export const downloadClientDocument = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const docId = parseInt(req.params.docId, 10);
+    const doc = await prisma.clientDocument.findUnique({ where: { document_id: docId } });
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    const fileData = await readUploadedFile(doc.storage_key);
+    if (!fileData) {
+      res.status(404).json({ error: 'File not found in storage.' });
+      return;
+    }
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.file_name)}"`);
+    res.setHeader('Content-Type', fileData.mimeType || doc.mime_type || 'application/octet-stream');
+    res.send(fileData.buffer);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// DELETE /client-documents/:docId
+export const deleteClientDocument = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const docId = parseInt(req.params.docId, 10);
+    const doc = await prisma.clientDocument.findUnique({ where: { document_id: docId } });
+    if (!doc) {
+      res.status(404).json({ error: 'Document not found.' });
+      return;
+    }
+    await removeUploadedFile(doc.storage_key).catch(() => undefined);
+    await prisma.clientDocument.delete({ where: { document_id: docId } });
+
+    if (req.user) {
+      await prisma.auditActivityLog.create({
+        data: {
+          actor_id: req.user.user_id,
+          action: 'DELETE_CLIENT_DOCUMENT',
+          entity_type: 'Client',
+          entity_id: doc.client_id,
+          details: `Deleted client document ${doc.file_name}.`,
+        },
+      });
+    }
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// GET /clients/:id/working-documents -> all documents attached for this client
+// (Working-module uploads + checklist evidence attached on any of the client's engagements)
+export const listClientWorkingDocuments = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const clientId = parseInt(req.params.id, 10);
+
+    const [docs, attachments] = await Promise.all([
+      prisma.clientDocument.findMany({
+        where: { client_id: clientId, category: 'Working' },
+        include: {
+          uploader: { select: { user_id: true, name: true, role: true } },
+          engagement: { select: { engagement_id: true, audit_type: { select: { audit_name: true } } } },
+        },
+        orderBy: { uploaded_at: 'desc' },
+      }),
+      prisma.attachment.findMany({
+        where: { working_item: { engagement: { client_id: clientId } } },
+        include: {
+          uploader: { select: { user_id: true, name: true, role: true } },
+          working_item: {
+            select: {
+              working_id: true,
+              engagement_id: true,
+              checklist_item: { select: { item_ref: true } },
+              engagement: { select: { audit_type: { select: { audit_name: true } } } },
+            },
+          },
+        },
+        orderBy: { uploaded_at: 'desc' },
+      }),
+    ]);
+
+    const unified = [
+      ...docs.map((d) => ({
+        key: `doc-${d.document_id}`,
+        source: 'Working' as const,
+        id: d.document_id,
+        file_name: d.file_name,
+        mime_type: d.mime_type,
+        file_size: d.file_size,
+        uploaded_at: d.uploaded_at,
+        uploader: d.uploader,
+        engagement_id: d.engagement_id,
+        engagement_label: d.engagement?.audit_type?.audit_name || null,
+        reference: null as string | null,
+        working_id: null as number | null,
+        download_url: `/api/client-documents/${d.document_id}/download`,
+      })),
+      ...attachments.map((a) => ({
+        key: `att-${a.attachment_id}`,
+        source: 'Checklist' as const,
+        id: a.attachment_id,
+        file_name: a.file_name,
+        mime_type: null as string | null,
+        file_size: null as number | null,
+        uploaded_at: a.uploaded_at,
+        uploader: a.uploader,
+        engagement_id: a.working_item.engagement_id,
+        engagement_label: a.working_item.engagement?.audit_type?.audit_name || null,
+        reference: a.working_item.checklist_item?.item_ref || null,
+        working_id: a.working_item.working_id,
+        download_url: `/api/attachments/${a.attachment_id}/download`,
+      })),
+    ].sort((x, y) => new Date(y.uploaded_at).getTime() - new Date(x.uploaded_at).getTime());
+
+    res.json({ success: true, data: unified });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};

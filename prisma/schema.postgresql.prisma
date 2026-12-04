@@ -1,0 +1,211 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  user_id       Int       @id @default(autoincrement())
+  name          String
+  email         String    @unique
+  password_hash String
+  role          String
+  auth_provider String    @default("local")
+  login_id      String
+  google_id     String?
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now())
+
+  engagements_created   AuditEngagement[]        @relation("EngagementCreator")
+  team_assignments      EngagementTeam[]
+  performed_items       WorkingItem[]            @relation("PerformedBy")
+  reviewed_items        WorkingItem[]            @relation("ReviewedBy")
+  uploaded_attachments  Attachment[]             @relation("UploadedBy")
+  item_submissions      WorkingItemSubmission[]  @relation("SubmittedBy")
+  item_reviews          WorkingItemReview[]      @relation("ReviewedByUser")
+  activity_logs         AuditActivityLog[]
+  assigned_activities   AdditionalActivity[]     @relation("AssignedActivityUser")
+
+  @@map("users")
+}
+
+model Client {
+  client_id       Int       @id @default(autoincrement())
+  client_name     String
+  contact_person  String?
+  email           String?
+  phone           String?
+  address         String?
+  contact_details String
+  is_active       Boolean   @default(true)
+  created_at      DateTime  @default(now())
+
+  engagements     AuditEngagement[]
+
+  @@map("clients")
+}
+
+model AuditType {
+  audit_type_id Int       @id @default(autoincrement())
+  audit_name    String
+  description   String
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now())
+
+  checklist_items ChecklistItem[]
+  engagements     AuditEngagement[]
+
+  @@map("audit_types")
+}
+
+model ChecklistItem {
+  checklist_item_id    Int       @id @default(autoincrement())
+  audit_type_id        Int
+  item_ref             String
+  phase_category       String
+  procedure            String
+  accounting_reference String
+  created_at           DateTime  @default(now())
+
+  audit_type           AuditType     @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Cascade)
+  working_items        WorkingItem[]
+
+  @@map("checklist_items")
+}
+
+model AuditEngagement {
+  engagement_id      Int       @id @default(autoincrement())
+  client_id          Int
+  audit_type_id      Int
+  created_by         Int
+  start_date         DateTime
+  end_date           DateTime
+  status             String    @default("Active")
+  udin               String?
+  udin_signoff_date  DateTime?
+  udin_partner_notes String?
+  created_at         DateTime  @default(now())
+
+  client                Client               @relation(fields: [client_id], references: [client_id], onDelete: Cascade)
+  audit_type            AuditType            @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Restrict)
+  creator               User                 @relation("EngagementCreator", fields: [created_by], references: [user_id])
+  team_members          EngagementTeam[]
+  working_items         WorkingItem[]
+  additional_activities AdditionalActivity[]
+
+  @@map("audit_engagements")
+}
+
+model EngagementTeam {
+  engagement_team_id Int       @id @default(autoincrement())
+  engagement_id      Int
+  user_id            Int
+  assigned_role      String
+  assigned_at        DateTime  @default(now())
+
+  engagement         AuditEngagement @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  user               User            @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@unique([engagement_id, user_id])
+  @@map("engagement_team")
+}
+
+model WorkingItem {
+  working_id                     Int       @id @default(autoincrement())
+  engagement_id                  Int
+  checklist_item_id              Int
+  performed_by                   Int
+  reviewed_by                    Int?
+  accounting_reference_snapshot  String
+  status                         String    @default("Not Started")
+  observations_remarks           String?
+  working_paper_ref              String?
+  submitted_at                   DateTime?
+  created_at                     DateTime  @default(now())
+  updated_at                     DateTime  @updatedAt
+
+  engagement     AuditEngagement         @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  checklist_item ChecklistItem           @relation(fields: [checklist_item_id], references: [checklist_item_id], onDelete: Restrict)
+  performer      User                    @relation("PerformedBy", fields: [performed_by], references: [user_id])
+  reviewer       User?                   @relation("ReviewedBy", fields: [reviewed_by], references: [user_id])
+  attachments    Attachment[]
+  submissions    WorkingItemSubmission[]
+  reviews        WorkingItemReview[]
+
+  @@map("working_items")
+}
+
+model Attachment {
+  attachment_id Int       @id @default(autoincrement())
+  working_id    Int
+  uploaded_by   Int
+  file_name     String
+  file_url      String
+  storage_key   String
+  uploaded_at   DateTime  @default(now())
+
+  working_item  WorkingItem @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  uploader      User        @relation("UploadedBy", fields: [uploaded_by], references: [user_id])
+
+  @@map("attachments")
+}
+
+model WorkingItemSubmission {
+  submission_id    Int       @id @default(autoincrement())
+  working_id       Int
+  submitted_by     Int
+  submitted_at     DateTime  @default(now())
+  submission_notes String?
+
+  working_item     WorkingItem @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  submitter        User        @relation("SubmittedBy", fields: [submitted_by], references: [user_id])
+
+  @@map("working_item_submissions")
+}
+
+model WorkingItemReview {
+  review_id       Int       @id @default(autoincrement())
+  working_id      Int
+  reviewer_id     Int
+  decision        String
+  review_comments String
+  reviewed_at     DateTime  @default(now())
+
+  working_item    WorkingItem @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  reviewer        User        @relation("ReviewedByUser", fields: [reviewer_id], references: [user_id])
+
+  @@map("working_item_reviews")
+}
+
+model AdditionalActivity {
+  activity_id   Int       @id @default(autoincrement())
+  engagement_id Int?
+  activity_name String
+  description   String
+  mode          String    @default("task")
+  status        String    @default("Pending")
+  assigned_to   Int?
+  completed_at  DateTime?
+
+  engagement    AuditEngagement? @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  assignee      User?            @relation("AssignedActivityUser", fields: [assigned_to], references: [user_id])
+
+  @@map("additional_activities")
+}
+
+model AuditActivityLog {
+  log_id      Int       @id @default(autoincrement())
+  actor_id    Int
+  action      String
+  entity_type String
+  entity_id   Int
+  details     String?
+  timestamp   DateTime  @default(now())
+
+  actor       User      @relation(fields: [actor_id], references: [user_id])
+
+  @@map("audit_activity_logs")
+}

@@ -1,0 +1,622 @@
+import React, { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { AuditEngagementDTO, ClientDTO, AuditTypeDTO, UserDTO, MAX_WORKING_DAYS, MANAGEMENT_ROLES, PARTNER_ROLES, hasRole } from '@shared/types';
+import {
+  Briefcase,
+  Plus,
+  Calendar,
+  AlertTriangle,
+  CheckCircle2,
+  Users,
+  Clock,
+  ArrowRight,
+  ShieldAlert,
+  PenLine,
+  Archive,
+  X,
+  ListChecks,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+
+export const Engagements: React.FC = () => {
+  const { user: currentUser } = useAuth();
+  const queryClient = useQueryClient();
+  const [showModal, setShowModal] = useState(false);
+
+  // Form states
+  const [clientId, setClientId] = useState<string>('');
+  const [auditTypeId, setAuditTypeId] = useState<string>('1');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [performerId, setPerformerId] = useState<string>('');
+  const [reviewerId, setReviewerId] = useState<string>('');
+  const [partnerId, setPartnerId] = useState<string>('');
+  const [signingDate, setSigningDate] = useState<string>('');
+  const [archivalDate, setArchivalDate] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Partner-only Signing / Archival date editor
+  const [datesEng, setDatesEng] = useState<any | null>(null);
+  const [editSigning, setEditSigning] = useState('');
+  const [editArchival, setEditArchival] = useState('');
+  const [datesError, setDatesError] = useState<string | null>(null);
+  const isPartner = hasRole(currentUser?.role, PARTNER_ROLES);
+  const toInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+  const fmtDate = (d?: string | null) =>
+    d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Not set';
+  // Archival: engagement file to be assembled within 60 days of the report date (SQC 1 / SA 230)
+  const suggestArchival = (sign: string) => {
+    if (!sign) return '';
+    const d = new Date(sign);
+    d.setDate(d.getDate() + 60);
+    return d.toISOString().slice(0, 10);
+  };
+
+  // Live 45-day calculation
+  let calculatedDuration = 0;
+  let isOver45Days = false;
+
+  if (startDate && endDate) {
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end > start) {
+      calculatedDuration = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+      if (calculatedDuration > MAX_WORKING_DAYS) {
+        isOver45Days = true;
+      }
+    }
+  }
+
+  const { data: engagements, isLoading } = useQuery<AuditEngagementDTO[]>({
+    queryKey: ['engagements'],
+    queryFn: async () => {
+      const res = await api.get('/engagements');
+      return res.data.data;
+    },
+  });
+
+  const { data: clients } = useQuery<ClientDTO[]>({
+    queryKey: ['clients'],
+    queryFn: async () => {
+      const res = await api.get('/clients');
+      return res.data.data;
+    },
+  });
+
+  const { data: auditTypes } = useQuery<AuditTypeDTO[]>({
+    queryKey: ['auditTypes'],
+    queryFn: async () => {
+      const res = await api.get('/audit-types');
+      return res.data.data;
+    },
+  });
+
+  const { data: users } = useQuery<UserDTO[]>({
+    queryKey: ['users'],
+    queryFn: async () => {
+      const res = await api.get('/users');
+      return res.data.data;
+    },
+  });
+
+  const createEngagementMutation = useMutation({
+    mutationFn: async (payload: any) => {
+      const res = await api.post('/engagements', payload);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['engagements'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardMetrics'] });
+      setShowModal(false);
+      setClientId('');
+      setStartDate('');
+      setEndDate('');
+      setSigningDate('');
+      setArchivalDate('');
+      setErrorMsg(null);
+    },
+    onError: (err: any) => {
+      setErrorMsg(err.response?.data?.error || 'Failed to create audit engagement.');
+    },
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (isOver45Days) {
+      setErrorMsg(`Regulatory Rule Violation: Engagement duration is ${calculatedDuration} days. Maximum allowed is 45 days.`);
+      return;
+    }
+
+    if (signingDate && archivalDate && archivalDate < signingDate) {
+      setErrorMsg('Archival date cannot be before the signing date.');
+      return;
+    }
+
+    const team = [];
+    if (performerId) team.push({ user_id: performerId, role: 'Article Trainee' });
+    if (reviewerId) team.push({ user_id: reviewerId, role: 'Senior' });
+    if (partnerId) team.push({ user_id: partnerId, role: 'Partner' });
+
+    createEngagementMutation.mutate({
+      client_id: clientId,
+      audit_type_id: auditTypeId,
+      start_date: startDate,
+      end_date: endDate,
+      team_members: team,
+      ...(isPartner ? { signing_date: signingDate || null, archival_date: archivalDate || null } : {}),
+    });
+  };
+
+  const saveDatesMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.put(`/engagements/${datesEng.engagement_id}/partner-dates`, {
+          signing_date: editSigning || null,
+          archival_date: editArchival || null,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['engagements'] });
+      setDatesEng(null);
+    },
+    onError: (err: any) => setDatesError(err.response?.data?.error || 'Failed to save dates.'),
+  });
+
+  const canCreateEngagement = hasRole(currentUser?.role, MANAGEMENT_ROLES);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Audit Engagements
+          </h1>
+        </div>
+
+        {canCreateEngagement && (
+          <button
+            onClick={() => {
+              setShowModal(true);
+              // default date range: 30 days from today (compliant)
+              const now = new Date();
+              const end = new Date();
+              end.setDate(now.getDate() + 30);
+              setStartDate(now.toISOString().split('T')[0]);
+              setEndDate(end.toISOString().split('T')[0]);
+            }}
+            className="inline-flex items-center space-x-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Launch New Engagement</span>
+          </button>
+        )}
+      </div>
+
+      {/* Engagements List */}
+      <div className="space-y-4">
+        {isLoading ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-xs">
+            Loading engagements...
+          </div>
+        ) : (engagements || []).length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-xs">
+            No engagements active. Click "Launch New Engagement" above.
+          </div>
+        ) : (
+          (engagements || []).map((eng: any) => (
+            <div
+              key={eng.engagement_id}
+              className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:border-blue-400 transition flex flex-col md:flex-row md:items-center justify-between gap-6"
+            >
+              <div className="space-y-2 flex-1">
+                <div className="flex items-center space-x-3">
+                  <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-sm shrink-0">
+                    <Briefcase className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-2">
+                      <h3 className="font-semibold text-slate-900 text-sm">{eng.client?.client_name}</h3>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                        {eng.audit_type?.audit_name}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      ENG-ID #{eng.engagement_id} • Created by {eng.creator?.name}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Duration & 45-day status */}
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">
+                  <span className="flex items-center space-x-1">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <span>
+                      {new Date(eng.start_date).toLocaleDateString()} &rarr;{' '}
+                      {new Date(eng.end_date).toLocaleDateString()}
+                    </span>
+                  </span>
+
+                  <span className="px-2 py-0.5 rounded font-mono text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
+                    {eng.durationDays} Days Duration
+                  </span>
+
+                  {eng.durationDays <= 45 ? (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center space-x-1">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      <span>Compliant (≤ 45 Days)</span>
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-50 text-red-800 border border-red-200 flex items-center space-x-1">
+                      <AlertTriangle className="w-3 h-3 text-red-600" />
+                      <span>Exceeds 45-Day Cap</span>
+                    </span>
+                  )}
+
+                  {eng.udin && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-800 border border-purple-200 font-mono">
+                      UDIN: {eng.udin}
+                    </span>
+                  )}
+                </div>
+
+                {/* Signing & Archival dates (visible to partners only) */}
+                {eng.can_view_partner_dates && (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                      <PenLine className="w-3 h-3" /> Signing Date: {fmtDate(eng.signing_date)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                      <Archive className="w-3 h-3" /> Archival Date: {fmtDate(eng.archival_date)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDatesError(null);
+                        setEditSigning(toInput(eng.signing_date));
+                        setEditArchival(toInput(eng.archival_date));
+                        setDatesEng(eng);
+                      }}
+                      className="px-2 py-0.5 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50 font-semibold cursor-pointer"
+                    >
+                      Set Dates
+                    </button>
+                  </div>
+                )}
+
+                {/* Team Members List */}
+                <div className="flex items-center space-x-2 text-xs text-slate-500">
+                  <Users className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Assigned Team:</span>
+                  <div className="flex items-center space-x-1">
+                    {eng.team_members?.map((tm: any) => (
+                      <span
+                        key={tm.engagement_team_id}
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium"
+                      >
+                        {tm.user?.name} ({tm.assigned_role})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Progress & Link to Working Papers */}
+              <div className="flex flex-col items-end space-y-2 shrink-0">
+                <div className="text-right">
+                  <div className="text-lg font-bold text-slate-900">{eng.stats?.percent || 0}%</div>
+                  <div className="text-[10px] text-slate-400">
+                    {eng.stats?.completedOrPending || 0} / {eng.stats?.total || 49} Procedures Done/Pending
+                  </div>
+                </div>
+
+                <div className="w-36 bg-slate-100 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-blue-600 h-2 rounded-full"
+                    style={{ width: `${eng.stats?.percent || 0}%` }}
+                  ></div>
+                </div>
+
+                <Link
+                  to={`/engagements/${eng.engagement_id}/checklist`}
+                  className="mt-1 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition shadow-sm"
+                >
+                  <ListChecks className="w-3.5 h-3.5" />
+                  <span>Open Checklist</span>
+                  <ArrowRight className="w-3 h-3" />
+                </Link>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Launch Engagement Modal with Strict 45-Day Period Validation */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full p-6 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Launch New Audit Engagement</h3>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px] font-bold">
+                Max 45 Days Rule
+              </span>
+            </div>
+
+            {errorMsg && (
+              <div className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs flex items-center space-x-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Corporate Client *</label>
+                  <select
+                    required
+                    value={clientId}
+                    onChange={(e) => setClientId(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  >
+                    <option value="">Select Corporate Client</option>
+                    {clients?.map((c) => (
+                      <option key={c.client_id} value={c.client_id}>
+                        {c.client_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Audit Framework *</label>
+                  <select
+                    required
+                    value={auditTypeId}
+                    onChange={(e) => setAuditTypeId(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  >
+                    {auditTypes?.map((t) => (
+                      <option key={t.audit_type_id} value={t.audit_type_id}>
+                        {t.audit_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Date pickers with Live 45-day calculation */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">Audit Period</span>
+                  <span
+                    className={`font-mono text-xs font-bold px-2 py-0.5 rounded ${
+                      isOver45Days
+                        ? 'bg-red-100 text-red-700'
+                        : calculatedDuration > 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {calculatedDuration} / 45 Days Allowed
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">Start Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-600 mb-1">Target End Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {isOver45Days && (
+                  <div className="p-2.5 rounded-lg bg-red-100 border border-red-300 text-red-800 text-[11px] flex items-center space-x-2">
+                    <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>
+                      <strong>STRICT AUDIT VIOLATION:</strong> The scheduled period of {calculatedDuration} days exceeds the 45-day maximum window mandated by audit regulations.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Signing & Archival Date (shown to partners) */}
+              {isPartner && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-900">Signing Date & Archival Date</span>
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase">Partner</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Signing Date</label>
+                      <input
+                        type="date"
+                        value={signingDate}
+                        onChange={(e) => {
+                          setSigningDate(e.target.value);
+                          if (!archivalDate) setArchivalDate(suggestArchival(e.target.value));
+                        }}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Archival Date</label>
+                      <input
+                        type="date"
+                        value={archivalDate}
+                        min={signingDate || undefined}
+                        onChange={(e) => setArchivalDate(e.target.value)}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-emerald-800">Archival date is suggested as 60 days after signing; you can change it.</p>
+                </div>
+              )}
+
+              {/* Team assignment */}
+              <div className="space-y-2">
+                <label className="block font-semibold text-slate-700">Audit Team Assignment</label>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 uppercase">Performed By</label>
+                    <select
+                      value={performerId}
+                      onChange={(e) => setPerformerId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
+                    >
+                      <option value="">Auto-assign</option>
+                      {users
+                        ?.filter((u) => ['Article Trainee', 'Senior'].includes(u.role))
+                        .map((u) => (
+                          <option key={u.user_id} value={u.user_id}>
+                            {u.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] text-slate-500 uppercase">Reviewed By</label>
+                    <select
+                      value={reviewerId}
+                      onChange={(e) => setReviewerId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
+                    >
+                      <option value="">Auto-assign</option>
+                      {users
+                        ?.filter((u) => ['Senior', 'Manager'].includes(u.role))
+                        .map((u) => (
+                          <option key={u.user_id} value={u.user_id}>
+                            {u.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] text-slate-500 uppercase">Partner</label>
+                    <select
+                      value={partnerId}
+                      onChange={(e) => setPartnerId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
+                    >
+                      <option value="">Auto-assign</option>
+                      {users
+                        ?.filter((u) => ['Partner', 'Quality Partner'].includes(u.role))
+                        .map((u) => (
+                          <option key={u.user_id} value={u.user_id}>
+                            {u.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isOver45Days || createEngagementMutation.isPending}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {createEngagementMutation.isPending ? 'Creating...' : 'Create Checklist'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Partner: Signing & Archival dates modal */}
+      {datesEng && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Signing & Archival Dates</h3>
+                <p className="text-slate-500">
+                  {datesEng.client?.client_name} — {datesEng.audit_type?.audit_name}
+                </p>
+              </div>
+              <button onClick={() => setDatesEng(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {datesError && <div className="p-2.5 rounded bg-red-50 text-red-700 border border-red-200">{datesError}</div>}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Signing Date</label>
+                <input
+                  type="date"
+                  value={editSigning}
+                  onChange={(e) => {
+                    setEditSigning(e.target.value);
+                    if (!editArchival) setEditArchival(suggestArchival(e.target.value));
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Archival Date</label>
+                <input
+                  type="date"
+                  value={editArchival}
+                  min={editSigning || undefined}
+                  onChange={(e) => setEditArchival(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                onClick={() => setDatesEng(null)}
+                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setDatesError(null);
+                  saveDatesMutation.mutate();
+                }}
+                disabled={saveDatesMutation.isPending}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {saveDatesMutation.isPending ? 'Saving...' : 'Save Dates'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

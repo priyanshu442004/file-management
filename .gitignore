@@ -1,0 +1,14 @@
+node_modules/
+**/node_modules/
+.env
+*.env
+.netlify/
+dist/
+client/dist/
+server/dist/
+server/storage/
+.DS_Store
+.vercel
+
+.vercel
+.env*

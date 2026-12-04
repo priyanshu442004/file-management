@@ -1,0 +1,167 @@
+import React from 'react';
+import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useAuth } from './context/AuthContext';
+import { Layout } from './components/layout/Layout';
+import { Login } from './pages/Login';
+import { Dashboard } from './pages/Dashboard';
+import { Clients } from './pages/Clients';
+import { Engagements } from './pages/Engagements';
+import { EngagementChecklist } from './pages/EngagementChecklist';
+import { SubChecklist } from './pages/SubChecklist';
+import { WorkingPapers } from './pages/WorkingPapers';
+import { Staff } from './pages/Staff';
+import { AuditTrail } from './pages/AuditTrail';
+import { Settings } from './pages/Settings';
+import {
+  UserRole,
+  ALL_ROLES,
+  MANAGEMENT_ROLES,
+  STAFF_MANAGER_ROLES,
+  AUDIT_TRAIL_ROLES,
+} from '@shared/types';
+import { REDIRECT_KEY } from './utils/links';
+
+const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isLoading } = useAuth();
+  const location = useLocation();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white text-sm">
+        <div className="flex flex-col items-center space-y-3">
+          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+          <span>Loading Agarwal & Saxena Session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    // Remember deep links (e.g. copied checklist links) so the user lands there after sign-in
+    const target = location.pathname + location.search;
+    if (target && target !== '/' && target !== '/dashboard') {
+      sessionStorage.setItem(REDIRECT_KEY, target);
+    }
+    return <Navigate to="/login" replace />;
+  }
+
+  return <>{children}</>;
+};
+
+const RoleGuard: React.FC<{ allowedRoles: UserRole[]; children: React.ReactNode }> = ({
+  allowedRoles,
+  children,
+}) => {
+  const { user } = useAuth();
+
+  if (!user || !allowedRoles.includes(user.role as UserRole)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <>{children}</>;
+};
+
+// Old "Audit & Checklists" links (/audit-types?engagementId=..) now open the engagement checklist
+const LegacyAuditTypesRedirect: React.FC = () => {
+  const [params] = useSearchParams();
+  const engagementId = params.get('engagementId');
+  return <Navigate to={engagementId ? `/engagements/${engagementId}/checklist` : '/engagements'} replace />;
+};
+
+export const App: React.FC = () => {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute>
+            <Layout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="dashboard" element={<Dashboard />} />
+
+        {/* Clients */}
+        <Route
+          path="clients"
+          element={
+            <RoleGuard allowedRoles={MANAGEMENT_ROLES}>
+              <Clients />
+            </RoleGuard>
+          }
+        />
+
+        {/* Audit Engagements -> Checklist -> Sub Checklist */}
+        <Route
+          path="engagements"
+          element={
+            <RoleGuard allowedRoles={ALL_ROLES}>
+              <Engagements />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="engagements/:engagementId/checklist"
+          element={
+            <RoleGuard allowedRoles={ALL_ROLES}>
+              <EngagementChecklist />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="engagements/:engagementId/checklist/:workingId"
+          element={
+            <RoleGuard allowedRoles={ALL_ROLES}>
+              <SubChecklist />
+            </RoleGuard>
+          }
+        />
+
+        {/* Working Papers (client-wise documents) */}
+        <Route
+          path="working-papers"
+          element={
+            <RoleGuard allowedRoles={ALL_ROLES}>
+              <WorkingPapers />
+            </RoleGuard>
+          }
+        />
+
+        {/* Staff (Onboarding + Users & Access) */}
+        <Route
+          path="staff"
+          element={
+            <RoleGuard allowedRoles={STAFF_MANAGER_ROLES}>
+              <Staff />
+            </RoleGuard>
+          }
+        />
+
+        {/* Audit Trail */}
+        <Route
+          path="audit-trail"
+          element={
+            <RoleGuard allowedRoles={AUDIT_TRAIL_ROLES}>
+              <AuditTrail />
+            </RoleGuard>
+          }
+        />
+
+        {/* Settings -> My Profile & Workspace */}
+        <Route path="settings" element={<Settings />} />
+
+        {/* Legacy routes from removed modules */}
+        <Route path="audit-types" element={<LegacyAuditTypesRedirect />} />
+        <Route path="evidence-review" element={<Navigate to="/engagements" replace />} />
+        <Route path="users" element={<Navigate to="/staff" replace />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  );
+};
+
+export default App;

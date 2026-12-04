@@ -1,0 +1,404 @@
+{
+  "title": "Limited Review Audit Checklist - SEBI LODR & SRE 2410",
+  "procedures_count": 49,
+  "procedures": [
+    {
+      "row_index": 5,
+      "item_ref": "1.1",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Verify engagement letter terms per SRE 2410 / SEBI LODR Regulation 33.",
+      "accounting_reference": "SRE 2410 / SEBI LODR Reg 33",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 6,
+      "item_ref": "1.2",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Confirm team and firm independence declarations.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 7,
+      "item_ref": "1.3",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Review prior period audit/review reports, audit committee minutes, and board minutes for pending qualifications/EOM.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 8,
+      "item_ref": "1.4",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Identify accounting policy changes or new Ind AS standards applicable.",
+      "accounting_reference": "Ind AS",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 9,
+      "item_ref": "1.5",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Determine and document interim materiality thresholds.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 10,
+      "item_ref": "1.6",
+      "phase_category": "Pre-Engagement & Planning",
+      "procedure": "Finalize scope for consolidated results (subsidiaries, associates, JVs) & verify SEBI coverage percentage thresholds.",
+      "accounting_reference": "SEBI",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 11,
+      "item_ref": "2.1",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Inquire whether financial results are prepared in accordance with Ind AS 34 (Interim Financial Reporting).",
+      "accounting_reference": "Ind AS 34",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 12,
+      "item_ref": "2.2",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Inquire about internal financial control (IFCoFR) or IT environment changes during the period.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 13,
+      "item_ref": "2.3",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Review significant, complex, or unusual transactions (restructuring, M&A, large asset sales).",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 14,
+      "item_ref": "2.4",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Inquire on new litigations, claims, show-cause notices, or tax disputes.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 15,
+      "item_ref": "2.5",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Inquire regarding loan covenant compliance and debt service.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 16,
+      "item_ref": "2.6",
+      "phase_category": "Inquiries & General Procedures",
+      "procedure": "Assess management evaluation of going concern for foreseeable future.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 17,
+      "item_ref": "3.1",
+      "phase_category": "Analytical Procedures",
+      "procedure": "Perform sequential (QoQ), year-over-year (YoY), and YTD variance analyses on all major line items.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 18,
+      "item_ref": "3.2",
+      "phase_category": "Analytical Procedures",
+      "procedure": "Investigate fluctuations beyond predetermined threshold in Revenue, EBITDA, Finance Costs, Tax.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 19,
+      "item_ref": "3.3",
+      "phase_category": "Analytical Procedures",
+      "procedure": "Compute and evaluate financial ratios (Gross Margin, Operating Margin, DSO, DPO, Current Ratio, Debt/Equity).",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 20,
+      "item_ref": "3.4",
+      "phase_category": "Analytical Procedures",
+      "procedure": "Perform sales and purchases cut-off checks around period-end date.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 21,
+      "item_ref": "4.1",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Revenue from Operations: \n(i)Verify Ind AS 115 compliance, \n(ii) variable consideration, \n(iii) unbilled revenue, \n(iv) advance from customers, \n(v) check post-period credit notes.",
+      "accounting_reference": "Ind AS 115",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 22,
+      "item_ref": "4.2",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Other Income: \n(i) Verify interest income, \n(ii) dividend income,\n(iii) mark-to-market fair value gains/losses on mutual funds \n(iv) derivatives under Ind AS 109.",
+      "accounting_reference": "Ind AS 109",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 23,
+      "item_ref": "4.3",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Cost of Materials & Purchases: \n(i) Verify consumption formula, \n(ii) purchase register recon, \n(iii) price variances.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 24,
+      "item_ref": "4.4",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Changes in Inventories: \nCheck reconciliation of WIP, finished goods, and stock-in-trade movements.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 25,
+      "item_ref": "4.5",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Employee Benefits Expense: \n(i) Check wage increments, \n(ii) bonus provisions, \n(iii) interim actuarial updates/estimates under Ind AS 19.\n(iv) Payroll Variation",
+      "accounting_reference": "Ind AS 19",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 26,
+      "item_ref": "4.6",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Finance Costs: \n(i) Reconcile interest expense with borrowing terms,\n(ii) amortization of processing fees, \n(iii) Ind AS 116 interest on lease liabilities.",
+      "accounting_reference": "Ind AS 116",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 27,
+      "item_ref": "4.7",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Depreciation & Amortization: \n(i) Check additions/deletions rollforward, \n(ii) test depreciation calculations, \n(iii) check asset impairment indicators under Ind AS 36.",
+      "accounting_reference": "Ind AS 36",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 28,
+      "item_ref": "4.8",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Other Expenses: \n(i) Review major expense heads, \n(ii) analytical review against prior quarters, \n(iii) check legal & professional fees for unrecorded disputes.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 29,
+      "item_ref": "4.9",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Tax Expense: \n(i) Recompute tax expense based on estimated annual effective tax rate per Ind AS 34; \n(ii) verify deferred tax recognition.",
+      "accounting_reference": "Ind AS 34",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 30,
+      "item_ref": "4.10",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Segment Reporting: Confirm segment revenue, segment results, and segment capital employed as per Ind AS 108.",
+      "accounting_reference": "Ind AS 108",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 31,
+      "item_ref": "4.11",
+      "phase_category": "Statement of Profit & Loss (P&L) Procedures",
+      "procedure": "Earnings Per Share (EPS): Recompute basic and diluted EPS (non-annualized) under Ind AS 33.",
+      "accounting_reference": "Ind AS 33",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 32,
+      "item_ref": "5.1",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Property, Plant & Equipment (PPE) & Intangibles: \n(i) Verify PPE additions/disposals, \n(ii) CWIP aging and capitalization status, \n(iii) impairment triggers under Ind AS 36.",
+      "accounting_reference": "Ind AS 36",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 33,
+      "item_ref": "5.2",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "ROU Assets & Lease Liabilities: \n(i) Verify new lease additions, modifications, terminations, discount rates under Ind AS 116.",
+      "accounting_reference": "Ind AS 116",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 34,
+      "item_ref": "5.3",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Non-Current Investments: \n(i) Verify carrying value, \n(ii) Demat holdings, \n(iii) fair valuation per Ind AS 109,\n(iv) impairment assessment of investments in subsidiaries/associates.",
+      "accounting_reference": "Ind AS 109",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 35,
+      "item_ref": "5.4",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Inventories: \n(i) Inquire into physical stock verification summary, \n(ii) test NRV calculations, \n(iii) review slow-moving and obsolete stock provisions.\n(iv) Review Cut-off procedures",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 36,
+      "item_ref": "5.5",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Trade Receivables: \n(i) Obtain aging schedule, \n(ii) evaluate Expected Credit Loss (ECL) model under Ind AS 109, \n(iii) verify balances > 6 months, \n(iv) verify subsequent collections.",
+      "accounting_reference": "Ind AS 109",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 37,
+      "item_ref": "5.6",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Cash & Bank Balances: \n(i) Verify bank reconciliation statements (BRS), review pending items, \n(ii) inspect FD certificates, liens, and earmarked dividend accounts.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 38,
+      "item_ref": "5.7",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Loans, Advances & Other Current Assets: \n(i) Check inter-corporate deposits (ICDs), Section 185/186 compliance, \n(ii) GST ITC reconciliations with GSTR-2B, \n(iii) advance tax balances.",
+      "accounting_reference": "Section 185/186",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 39,
+      "item_ref": "5.8",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Borrowings (Long-Term & Short-Term): \n(i) Reconcile with sanction letters/statements, \n(ii) confirm split between non-current and current maturities,\n(iii) test covenant compliance, \n(iv) ROC charge filings.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 40,
+      "item_ref": "5.9",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Trade Payables: \n(i) Review payables aging, DPO, \n(ii) inquire into unrecorded liabilities/unbilled claims, \n(iii) verify MSME disclosure requirements & overdue interest.",
+      "accounting_reference": "MSME",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 41,
+      "item_ref": "5.10",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Provisions & Other Liabilities: \n(i) Review movement in warranty, legal, statutory provisions (PF, ESI, TDS, GST), and contract liabilities (deferred revenue per Ind AS 115).",
+      "accounting_reference": "Ind AS 115",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 42,
+      "item_ref": "5.11",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Equity & Other Equity: \n(i) Verify share capital constancy or trace allotments (ESOPs, preferential), \n(ii) verify movement in Other Equity and OCI items.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 43,
+      "item_ref": "5.12",
+      "phase_category": "Balance Sheet (Statement of Assets & Liabilities) Procedures",
+      "procedure": "Contingent Liabilities & Commitments: \nReview \n(i) contingent liability schedule, \n(ii) bank guarantees, \n(iii) corporate guarantees, \n(iv) pending litigations.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 44,
+      "item_ref": "6.1",
+      "phase_category": "SEBI LODR Regulatory & Specific Disclosures",
+      "procedure": "Format Compliance: Confirm compliance with Schedule III format and SEBI circular guidelines.",
+      "accounting_reference": "Schedule III / SEBI",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 45,
+      "item_ref": "6.2",
+      "phase_category": "SEBI LODR Regulatory & Specific Disclosures",
+      "procedure": "Related Party Transactions: Ensure all RPTs are identified, approved by Audit Committee, and disclosed under Ind AS 24 and SEBI LODR.",
+      "accounting_reference": "Ind AS 24 / SEBI LODR",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 46,
+      "item_ref": "6.3",
+      "phase_category": "SEBI LODR Regulatory & Specific Disclosures",
+      "procedure": "Statement of Deviation/Variation: Check utilization of issue proceeds under Regulation 32 (if applicable).",
+      "accounting_reference": "Regulation 32",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 47,
+      "item_ref": "6.4",
+      "phase_category": "SEBI LODR Regulatory & Specific Disclosures",
+      "procedure": "Component Audit Coverage: Verify audit/review reports for material subsidiaries meeting SEBI thresholds for consolidated results.",
+      "accounting_reference": "SEBI",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 48,
+      "item_ref": "6.5",
+      "phase_category": "SEBI LODR Regulatory & Specific Disclosures",
+      "procedure": "Balancing Figures: Ensure footnote clarifying Q4 balancing figures between audited full year and YTD figures (if Q4).",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 49,
+      "item_ref": "7.1",
+      "phase_category": "Completion & Reporting",
+      "procedure": "Subsequent Events: Inquire into and review subsequent events up to the date of signing per Ind AS 10.",
+      "accounting_reference": "Ind AS 10",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 50,
+      "item_ref": "7.2",
+      "phase_category": "Completion & Reporting",
+      "procedure": "Management Representation Letter: Obtain signed MRL from CEO/MD and CFO per SRE 2410.",
+      "accounting_reference": "SRE 2410",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 51,
+      "item_ref": "7.3",
+      "phase_category": "Completion & Reporting",
+      "procedure": "Draft Review Report: Prepare Independent Auditor's Review Report in the prescribed format with appropriate conclusion.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 52,
+      "item_ref": "7.4",
+      "phase_category": "Completion & Reporting",
+      "procedure": "Partner Review & Sign-off: Complete engagement quality review and engagement partner sign-off.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    },
+    {
+      "row_index": 53,
+      "item_ref": "7.5",
+      "phase_category": "Completion & Reporting",
+      "procedure": "UDIN Generation: Generate Unique Document Identification Number (UDIN) on ICAI portal and affix to signed report.",
+      "accounting_reference": "Standard Review Procedure",
+      "status": "Not Started"
+    }
+  ],
+  "extra_activities": [
+    "Fraud risk",
+    "Internal control questionnaire",
+    "Kick off meerting with those charged with governance",
+    "Final communication with those charged with governance"
+  ]
+}
