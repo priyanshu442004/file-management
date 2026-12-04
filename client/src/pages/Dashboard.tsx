@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
@@ -468,7 +469,7 @@ export const Dashboard: React.FC = () => {
                   <span className="w-2 h-2 rounded-xs bg-amber-500"></span> Started
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-blue-600"></span> Save as Draft
+                  <span className="w-2 h-2 rounded-xs bg-blue-600"></span> In Progress
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="w-2 h-2 rounded-xs bg-purple-600"></span> Completed / Reviewed
@@ -563,7 +564,7 @@ export const Dashboard: React.FC = () => {
                   <div className="p-2 rounded-lg bg-blue-50/50 border border-blue-100 flex items-center justify-between">
                     <div className="flex items-center space-x-1.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-                      <span className="text-slate-600 text-[11px]">Save as Draft</span>
+                      <span className="text-slate-600 text-[11px]">In Progress</span>
                     </div>
                     <span className="font-bold text-blue-900">{inProgressCount} ({inProgressPct}%)</span>
                   </div>
@@ -986,7 +987,7 @@ export const Dashboard: React.FC = () => {
               Procedures by performer and status, with the task each person is on now
             </p>
 
-            <div className="overflow-x-auto">
+            <ScrollTable>
               <table className="w-full text-xs text-left border-collapse min-w-[760px]">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 font-semibold uppercase tracking-wider text-[10px]">
@@ -1081,7 +1082,7 @@ export const Dashboard: React.FC = () => {
                   </tr>
                 </tbody>
               </table>
-            </div>
+            </ScrollTable>
           </div>
 
           {/* 3. Bottom 3 Cards of Page 2 */}

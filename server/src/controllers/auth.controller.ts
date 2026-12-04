@@ -37,7 +37,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     }
 
     if (!user.password_hash) {
-      res.status(401).json({ error: 'This account uses Google Sign-In. Please sign in with Google.' });
+      res.status(401).json({ error: 'This account has no password set. Please contact the administrator.' });
       return;
     }
 
@@ -85,65 +85,6 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Login failed.' });
-  }
-};
-
-export const googleLogin = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { email, name, google_id } = req.body;
-
-    if (!email || !google_id) {
-      res.status(400).json({ error: 'Google email and Google ID are required.' });
-      return;
-    }
-
-    let user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase().trim() },
-    });
-
-    if (!user) {
-      // Create new user with default Performer role
-      const defaultPasswordHash = await bcrypt.hash(`GoogleAuth@${Date.now()}`, 10);
-      user = await prisma.user.create({
-        data: {
-          name: name || email.split('@')[0],
-          email: email.toLowerCase().trim(),
-          password_hash: defaultPasswordHash,
-          role: 'Article Trainee',
-          auth_provider: 'google',
-          google_id,
-          login_id: `GOOGLE-${Date.now().toString().slice(-4)}`,
-        },
-      });
-    }
-
-    const token = jwt.sign(
-      {
-        user_id: user.user_id,
-        email: user.email,
-        role: user.role,
-        name: user.name,
-      },
-      JWT_SECRET,
-      { expiresIn: '7d' }
-    );
-
-    res.json({
-      success: true,
-      token,
-      user: {
-        user_id: user.user_id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        login_id: user.login_id,
-        auth_provider: user.auth_provider,
-        must_change_password: user.must_change_password,
-        created_at: user.created_at,
-      },
-    });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Google authentication failed.' });
   }
 };
 

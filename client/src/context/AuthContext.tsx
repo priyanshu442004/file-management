@@ -7,7 +7,6 @@ interface AuthContextType {
   token: string | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<UserDTO>;
-  googleLogin: (email: string, name: string, googleId: string) => Promise<void>;
   updateUserSession: (updatedUser: UserDTO) => void;
   logout: () => void;
 }
@@ -59,14 +58,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newUser as UserDTO;
   };
 
-  const googleLogin = async (email: string, name: string, googleId: string) => {
-    const res = await api.post('/auth/google', { email, name, google_id: googleId });
-    const { token: newToken, user: newUser } = res.data;
-    localStorage.setItem('auditflow_token', newToken);
-    setToken(newToken);
-    setUser(newUser);
-  };
-
   const updateUserSession = (updatedUser: UserDTO) => {
     setUser(updatedUser);
   };
@@ -85,7 +76,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isLoading,
         login,
-        googleLogin,
         updateUserSession,
         logout,
       }}

@@ -35,3 +35,11 @@ body {
 .rich-text blockquote { margin-left: 1.5rem; }
 .rich-text a { color: #1d4ed8; text-decoration: underline; word-break: break-all; }
 .rich-editor:empty::before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
+
+/* Wide tables (ScrollTable.tsx): native bar hidden, a sticky synced bar stays at the bottom of the screen */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.sticky-scrollbar { scrollbar-width: auto; scrollbar-color: #94a3b8 #f1f5f9; }
+.sticky-scrollbar::-webkit-scrollbar { height: 12px; }
+.sticky-scrollbar::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 6px; border: 2px solid #f1f5f9; }
+.sticky-scrollbar::-webkit-scrollbar-thumb:hover { background: #64748b; }

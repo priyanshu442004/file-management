@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bold,
@@ -18,6 +18,10 @@ import {
   AArrowUp,
   AArrowDown,
   Link2,
+  AlignJustify,
+  Palette,
+  IndianRupee,
+  Percent,
 } from 'lucide-react';
 
 /**
@@ -137,6 +141,14 @@ export const sanitizeHtml = (html: string, linkify = false): string => {
   return root.innerHTML;
 };
 
+/** Visible text of a stored value (for titles, subtitles and logs). */
+export const htmlToText = (v: string): string =>
+  looksLikeHtml(v)
+    ? (new DOMParser().parseFromString((v || '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/(p|div|li)>/gi, ' '), 'text/html').body.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : v || '';
+
 /** True when the value has no visible text (e.g. "<br>" left by an emptied editor). */
 export const isBlankHtml = (html: string) => !new DOMParser().parseFromString(html || '', 'text/html').body.textContent?.trim();
 
@@ -168,6 +180,17 @@ export const RichTextView: React.FC<{ value: string; className?: string }> = ({ 
 
 const TEXT_COLORS = ['#0f172a', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#2563eb', '#7c3aed', '#db2777'];
 const FILL_COLORS = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fecaca', '#fed7aa', '#e9d5ff', '#e2e8f0', 'transparent'];
+/** Excel-like cell style presets (Styles group). */
+const CELL_STYLES: { name: string; bg?: string; fg?: string; bold?: boolean; italic?: boolean; size?: string }[] = [
+  { name: 'Normal' },
+  { name: 'Good', bg: '#c6efce', fg: '#006100' },
+  { name: 'Bad', bg: '#ffc7ce', fg: '#9c0006' },
+  { name: 'Neutral', bg: '#ffeb9c', fg: '#9c5700' },
+  { name: 'Note', bg: '#ffffcc', fg: '#334155', italic: true },
+  { name: 'Warning', fg: '#dc2626', bold: true },
+  { name: 'Heading', fg: '#1f3864', bold: true, size: '4' },
+  { name: 'Title', fg: '#0f172a', bold: true, size: '5' },
+];
 const SIZES: { label: string; size: string }[] = [
   { label: '9', size: '1' },
   { label: '10', size: '2' },
@@ -177,6 +200,15 @@ const SIZES: { label: string; size: string }[] = [
   { label: '24', size: '6' },
 ];
 
+/** Ribbon group (Excel-style): controls on top, the group name underneath. */
+const Group: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="flex flex-col justify-between px-2 first:pl-1 border-r border-slate-200 last:border-r-0 min-w-0">
+    <div className="space-y-1">{children}</div>
+    <div className="text-[10px] text-slate-500 text-center mt-1 select-none">{label}</div>
+  </div>
+);
+const Row: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="flex items-center gap-0.5">{children}</div>;
+
 /** Formatting toolbar (Excel-style shortcuts) over a content-editable area. */
 export const RichTextEditor: React.FC<{
   initialHtml: string;
@@ -184,9 +216,37 @@ export const RichTextEditor: React.FC<{
   onChange: (html: string) => void;
   onSubmit?: () => void;
   autoFocus?: boolean;
-}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus }) => {
+  /** Excel-style ribbon (Font / Alignment / Number / Styles groups) instead of the compact toolbar */
+  ribbon?: boolean;
+  minHeight?: number;
+}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus, ribbon, minHeight }) => {
   const ref = useRef<HTMLDivElement>(null);
   const sizeRef = useRef(3);
+  const rangeRef = useRef<Range | null>(null);
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 2500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  // Remember the selection so toolbar dropdowns (which take focus) still format the right text
+  const saveRange = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && ref.current?.contains(sel.anchorNode)) rangeRef.current = sel.getRangeAt(0).cloneRange();
+  };
+  const restoreRange = () => {
+    const el = ref.current;
+    if (!el) return;
+    if (document.activeElement !== el) el.focus();
+    const r = rangeRef.current;
+    if (r && el.contains(r.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    }
+  };
 
   useEffect(() => {
     if (!ref.current) return;
@@ -206,10 +266,51 @@ export const RichTextEditor: React.FC<{
 
   const emit = () => ref.current && onChange(ref.current.innerHTML);
   const exec = (cmd: string, value?: string) => {
-    ref.current?.focus();
+    restoreRange();
     document.execCommand('styleWithCSS', false, cmd === 'fontSize' ? 'false' : 'true');
     document.execCommand(cmd, false, value);
+    saveRange();
     emit();
+  };
+
+  /** Number group: reformats the selected number in place (Indian digit grouping). */
+  const formatNumber = (kind: 'general' | 'comma' | 'currency' | 'percent' | 'more' | 'less') => {
+    restoreRange();
+    const raw = (window.getSelection()?.toString() || '').trim();
+    const n = Number(raw.replace(/[₹,%\s]/g, '').replace(/^Rs\.?/i, ''));
+    if (!raw || Number.isNaN(n)) {
+      setNotice('Select a number in the text first');
+      return;
+    }
+    const decimals = (raw.replace(/[^\d.]/g, '').split('.')[1] || '').length;
+    const isCur = /₹|^Rs/i.test(raw);
+    const isPct = raw.includes('%');
+    const fmt = (d: number) => n.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+    let out = raw;
+    if (kind === 'general') out = String(n);
+    else if (kind === 'comma') out = fmt(2);
+    else if (kind === 'currency') out = `₹${fmt(2)}`;
+    else if (kind === 'percent') out = `${fmt(decimals)}%`;
+    else {
+      const d = Math.max(0, Math.min(6, decimals + (kind === 'more' ? 1 : -1)));
+      out = `${isCur ? '₹' : ''}${fmt(d)}${isPct ? '%' : ''}`;
+    }
+    exec('insertText', out);
+  };
+
+  /** Styles group: Excel-like cell style presets applied to the selection. */
+  const applyCellStyle = (name: string) => {
+    const st = CELL_STYLES.find((c) => c.name === name);
+    if (!st) return;
+    exec('removeFormat');
+    if (st.bg) exec('hiliteColor', st.bg);
+    if (st.fg) exec('foreColor', st.fg);
+    if (st.bold) exec('bold');
+    if (st.italic) exec('italic');
+    if (st.size) {
+      sizeRef.current = Number(st.size);
+      exec('fontSize', st.size);
+    }
   };
   const step = (delta: number) => {
     sizeRef.current = Math.min(7, Math.max(1, sizeRef.current + delta));
@@ -258,9 +359,8 @@ export const RichTextEditor: React.FC<{
     </details>
   );
 
-  return (
-    <div className="rounded-xl border border-slate-300 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 bg-white">
-      <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 border-b border-slate-200 bg-slate-50 rounded-t-xl">
+  const compactToolbar = (
+    <>
         <select
           title="Font"
           aria-label="Font"
@@ -354,7 +454,209 @@ export const RichTextEditor: React.FC<{
         <Btn title="Clear formatting" onClick={() => exec('removeFormat')}>
           <Eraser className="w-4 h-4" />
         </Btn>
-      </div>
+    </>
+  );
+
+  const ribbonToolbar = (
+    <div className="flex flex-wrap items-stretch gap-y-2 px-1.5 pt-1.5 pb-1 border-b border-slate-200 bg-gradient-to-b from-white to-slate-50 rounded-t-xl">
+      <Group label="Font">
+        <Row>
+        <select
+          title="Font"
+          aria-label="Font"
+          defaultValue=""
+          onMouseDown={saveRange}
+          onChange={(e) => {
+            if (e.target.value) exec('fontName', e.target.value);
+            e.target.value = '';
+          }}
+          className="text-[11px] py-1 px-1.5 rounded border border-slate-300 bg-white w-32 cursor-pointer"
+        >
+          <option value="">Aptos (Body)</option>
+          {FONT_FAMILIES.map((f) => (
+            <option key={f} value={f} style={{ fontFamily: f }}>
+              {f}
+            </option>
+          ))}
+        </select>
+          <select
+            title="Font size"
+            aria-label="Font size"
+            defaultValue=""
+            onMouseDown={saveRange}
+            onChange={(e) => {
+              if (e.target.value) {
+                sizeRef.current = Number(e.target.value);
+                exec('fontSize', e.target.value);
+              }
+              e.target.value = '';
+            }}
+            className="text-[11px] py-1 px-1 rounded border border-slate-300 bg-white w-14 cursor-pointer"
+          >
+            <option value="">11</option>
+            {SIZES.map((s) => (
+              <option key={s.size} value={s.size}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <Btn title="Increase font size" onClick={() => step(1)}>
+            <AArrowUp className="w-4 h-4" />
+          </Btn>
+          <Btn title="Decrease font size" onClick={() => step(-1)}>
+            <AArrowDown className="w-4 h-4" />
+          </Btn>
+        </Row>
+        <Row>
+          <Btn title="Bold (Ctrl+B)" onClick={() => exec('bold')}>
+            <Bold className="w-4 h-4" />
+          </Btn>
+          <Btn title="Italic (Ctrl+I)" onClick={() => exec('italic')}>
+            <Italic className="w-4 h-4" />
+          </Btn>
+          <Btn title="Underline (Ctrl+U)" onClick={() => exec('underline')}>
+            <Underline className="w-4 h-4" />
+          </Btn>
+          <Btn title="Strikethrough" onClick={() => exec('strikeThrough')}>
+            <Strikethrough className="w-4 h-4" />
+          </Btn>
+          <Sep />
+          <ColorMenu title="Fill colour" icon={<Highlighter className="w-4 h-4 text-amber-500" />} colors={FILL_COLORS} cmd="hiliteColor" />
+          <ColorMenu title="Font colour" icon={<Baseline className="w-4 h-4 text-red-600" />} colors={TEXT_COLORS} cmd="foreColor" />
+        </Row>
+      </Group>
+
+      <Group label="Alignment">
+        <Row>
+          <Btn title="Bulleted list" onClick={() => exec('insertUnorderedList')}>
+            <List className="w-4 h-4" />
+          </Btn>
+          <Btn title="Numbered list" onClick={() => exec('insertOrderedList')}>
+            <ListOrdered className="w-4 h-4" />
+          </Btn>
+          <Sep />
+          <Btn title="Decrease indent" onClick={() => exec('outdent')}>
+            <Outdent className="w-4 h-4" />
+          </Btn>
+          <Btn title="Increase indent" onClick={() => exec('indent')}>
+            <Indent className="w-4 h-4" />
+          </Btn>
+        </Row>
+        <Row>
+          <Btn title="Align left" onClick={() => exec('justifyLeft')}>
+            <AlignLeft className="w-4 h-4" />
+          </Btn>
+          <Btn title="Center" onClick={() => exec('justifyCenter')}>
+            <AlignCenter className="w-4 h-4" />
+          </Btn>
+          <Btn title="Align right" onClick={() => exec('justifyRight')}>
+            <AlignRight className="w-4 h-4" />
+          </Btn>
+          <Btn title="Justify" onClick={() => exec('justifyFull')}>
+            <AlignJustify className="w-4 h-4" />
+          </Btn>
+        </Row>
+      </Group>
+
+      <Group label="Number">
+        <Row>
+          <select
+            title="Number format (select a number in the text first)"
+            aria-label="Number format"
+            defaultValue=""
+            onMouseDown={saveRange}
+            onChange={(e) => {
+              const v = e.target.value as any;
+              e.target.value = '';
+              if (v) formatNumber(v);
+            }}
+            className="text-[11px] py-1 px-1.5 rounded border border-slate-300 bg-white w-32 cursor-pointer"
+          >
+            <option value="">General</option>
+            <option value="general">Plain number</option>
+            <option value="comma">Number (1,23,456.00)</option>
+            <option value="currency">Currency (₹)</option>
+            <option value="percent">Percentage (%)</option>
+          </select>
+        </Row>
+        <Row>
+          <Btn title="Currency (₹)" onClick={() => formatNumber('currency')}>
+            <IndianRupee className="w-4 h-4" />
+          </Btn>
+          <Btn title="Percent style" onClick={() => formatNumber('percent')}>
+            <Percent className="w-4 h-4" />
+          </Btn>
+          <Btn title="Comma style" onClick={() => formatNumber('comma')}>
+            <span className="text-sm font-bold leading-4 px-0.5">,</span>
+          </Btn>
+          <Btn title="Increase decimal" onClick={() => formatNumber('more')}>
+            <span className="text-[10px] font-semibold leading-4">.0→.00</span>
+          </Btn>
+          <Btn title="Decrease decimal" onClick={() => formatNumber('less')}>
+            <span className="text-[10px] font-semibold leading-4">.00→.0</span>
+          </Btn>
+        </Row>
+      </Group>
+
+      <Group label="Styles">
+        <Row>
+          <details className="relative">
+            <summary
+              title="Cell styles"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                saveRange();
+              }}
+              className="list-none inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <Palette className="w-3.5 h-3.5 text-indigo-600" /> Cell Styles
+            </summary>
+            <div className="absolute right-0 z-20 mt-1 p-2 bg-white border border-slate-200 rounded-lg shadow-lg grid grid-cols-2 gap-1.5 w-56">
+              {CELL_STYLES.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    applyCellStyle(c.name);
+                    (e.currentTarget.closest('details') as HTMLDetailsElement).open = false;
+                  }}
+                  className="px-2 py-1.5 rounded border border-slate-200 text-[11px] text-left cursor-pointer hover:ring-2 hover:ring-blue-300"
+                  style={{ background: c.bg || '#fff', color: c.fg || '#0f172a', fontWeight: c.bold ? 700 : 400, fontStyle: c.italic ? 'italic' : 'normal' }}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </details>
+        </Row>
+        <Row>
+          <Btn
+            title="Insert link"
+            onClick={() => {
+              saveRange();
+              const url = window.prompt('Link address (https://...)');
+              if (url && safeHref(url)) exec('createLink', url);
+            }}
+          >
+            <Link2 className="w-4 h-4" />
+          </Btn>
+          <Btn title="Clear formatting" onClick={() => exec('removeFormat')}>
+            <Eraser className="w-4 h-4" />
+          </Btn>
+        </Row>
+      </Group>
+      {notice && <div className="w-full text-[10px] font-semibold text-amber-700 px-1">{notice}</div>}
+    </div>
+  );
+
+  return (
+    <div className="rounded-xl border border-slate-300 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 bg-white">
+      {ribbon ? (
+        ribbonToolbar
+      ) : (
+        <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 border-b border-slate-200 bg-slate-50 rounded-t-xl">{compactToolbar}</div>
+      )}
       <div
         ref={ref}
         role="textbox"
@@ -362,8 +664,16 @@ export const RichTextEditor: React.FC<{
         contentEditable
         suppressContentEditableWarning
         data-placeholder={placeholder}
-        onInput={emit}
-        onBlur={emit}
+        onInput={() => {
+          saveRange();
+          emit();
+        }}
+        onKeyUp={saveRange}
+        onMouseUp={saveRange}
+        onBlur={() => {
+          saveRange();
+          emit();
+        }}
         onPaste={(e) => {
           // Keep pasted formatting, but only the safe subset
           const html = e.clipboardData.getData('text/html');
@@ -379,6 +689,7 @@ export const RichTextEditor: React.FC<{
             onSubmit?.();
           }
         }}
+        style={minHeight ? { minHeight } : undefined}
         className="rich-text rich-editor min-h-[160px] max-h-[50vh] overflow-y-auto p-3 text-sm leading-relaxed focus:outline-none"
       />
     </div>

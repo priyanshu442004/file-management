@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
@@ -256,7 +257,7 @@ export const EngagementChecklist: React.FC = () => {
           filtered.map((cat) => {
             const isOpen = expanded.has(cat.name);
             return (
-              <div key={cat.name} className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <div key={cat.name} className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
                 <div
                   onClick={() => toggle(cat.name)}
                   className="flex items-center justify-between p-4 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40"
@@ -279,7 +280,7 @@ export const EngagementChecklist: React.FC = () => {
                 </div>
 
                 {isOpen && (
-                  <div className="border-t border-slate-200 overflow-x-auto">
+                  <ScrollTable className="border-t border-slate-200">
                     <table className="w-full text-xs text-left border-collapse min-w-[1100px]">
                       <thead>
                         <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
@@ -384,7 +385,7 @@ export const EngagementChecklist: React.FC = () => {
                         })}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollTable>
                 )}
               </div>
             );

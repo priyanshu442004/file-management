@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -179,8 +180,8 @@ export const UsersAccess: React.FC = () => {
       </div>
 
       {/* Users Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
+        <ScrollTable>
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider">
               <tr>
@@ -273,7 +274,7 @@ export const UsersAccess: React.FC = () => {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
 
       {/* RBAC Permission Authority Matrix */}
@@ -284,7 +285,7 @@ export const UsersAccess: React.FC = () => {
             RBAC Permission Authority Matrix
           </h2>
         </div>
-        <div className="overflow-x-auto">
+        <ScrollTable>
           <table className="min-w-full text-xs text-left divide-y divide-slate-200">
             <thead className="bg-slate-50 text-slate-500 font-semibold">
               <tr>
@@ -323,7 +324,7 @@ export const UsersAccess: React.FC = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
 
       {/* Create User Modal (Strictly limits roles to visible subordinate tiers) */}

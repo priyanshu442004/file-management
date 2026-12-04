@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, googleLogin, getMe, updateMyProfile, changePassword } from '../controllers/auth.controller';
+import { login, getMe, updateMyProfile, changePassword } from '../controllers/auth.controller';
 import {
   listStaff,
   createStaff,
@@ -76,7 +76,6 @@ const router = Router();
 
 // --- Auth Routes ---
 router.post('/auth/login', login);
-router.post('/auth/google', googleLogin);
 router.get('/auth/me', authenticateToken, getMe);
 router.put('/auth/profile', authenticateToken, updateMyProfile);
 router.post('/auth/change-password', authenticateToken, changePassword);

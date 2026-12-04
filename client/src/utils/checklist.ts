@@ -34,5 +34,5 @@ export const STATUS_STYLE: Record<string, { pill: string; dot: string }> = {
   'Modified Since Reviewed': { pill: 'bg-orange-100 text-orange-800 border-orange-300', dot: 'bg-orange-500' },
 };
 
-/** Display name of a stored status: 'Pending' is shown as "Reviewed", 'In Progress' as "Save as Draft". */
+/** Display name of a stored status: 'Pending' is shown as "Reviewed", 'In Progress' as "Started". */
 export const statusLabel = (s: string) => statusDisplay(s);

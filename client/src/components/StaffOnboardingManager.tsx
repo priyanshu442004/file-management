@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { ScrollTable } from './ScrollTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -600,8 +601,8 @@ export const StaffOnboardingManager: React.FC = () => {
       )}
 
       {/* Staff Members Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
+        <ScrollTable>
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
               <tr>
@@ -745,7 +746,7 @@ export const StaffOnboardingManager: React.FC = () => {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
 
       {showLoginModal && (

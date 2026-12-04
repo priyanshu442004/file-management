@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -15,7 +16,7 @@ import {
   DRAFT_STATUS,
   MODIFIED_SINCE_REVIEWED,
 } from '@shared/types';
-import { RichTextEditor, RichTextView, looksLikeHtml, plainToHtml, sanitizeHtml, isBlankHtml } from '../components/RichText';
+import { RichTextEditor, RichTextView, looksLikeHtml, plainToHtml, sanitizeHtml, isBlankHtml, htmlToText } from '../components/RichText';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
 import { procedureHeading, STATUS_STYLE, statusLabel } from '../utils/checklist';
@@ -61,8 +62,8 @@ const StatusPill: React.FC<{ value: string; large?: boolean }> = ({ value, large
   );
 };
 
-/** The statuses a user can pick (stored value -> label via statusLabel). 'Modified Since Reviewed' is set automatically. */
-const STATUS_OPTIONS: string[] = ['Not Started', DRAFT_STATUS, 'Completed', REVIEWED_STATUS];
+/** The statuses a user can pick (stored value -> label via statusLabel). 'Modified Since Reviewed' is also set automatically. */
+const STATUS_OPTIONS: string[] = ['Not Started', DRAFT_STATUS, 'Completed', REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED];
 
 /** Colour-coded status dropdown. The menu renders in a portal so the scrolling table can't clip it. */
 const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: string) => void; large?: boolean }> = ({
@@ -159,9 +160,9 @@ const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: 
   );
 };
 
-/** Page-level bulk actions from the client sheet: Save as Draft / Completed / Reviewed. */
+/** Page-level bulk actions from the client sheet: Started / Completed / Reviewed. */
 const STATUS_ACTIONS: { status: string; label: string; icon: React.ElementType; on: string }[] = [
-  { status: DRAFT_STATUS, label: 'Save as Draft', icon: Save, on: 'bg-blue-600 text-white border-blue-600' },
+  { status: DRAFT_STATUS, label: 'Started', icon: Save, on: 'bg-blue-600 text-white border-blue-600' },
   { status: 'Completed', label: 'Completed', icon: CheckCircle2, on: 'bg-emerald-600 text-white border-emerald-600' },
   { status: REVIEWED_STATUS, label: 'Reviewed', icon: ShieldCheck, on: 'bg-purple-600 text-white border-purple-600' },
 ];
@@ -612,6 +613,247 @@ const WpRefCell: React.FC<{
   );
 };
 
+/** Stored procedure text -> editor HTML (older points are plain text). */
+const toEditorHtml = (v: string) => (looksLikeHtml(v) ? sanitizeHtml(v) : plainToHtml(v || ''));
+/** Editor HTML -> stored value: plain text stays plain, formatted text is kept as safe HTML. */
+const fromEditorHtml = (html: string) => {
+  if (isBlankHtml(html)) return '';
+  const clean = sanitizeHtml(html);
+  return looksLikeHtml(clean) ? clean : (new DOMParser().parseFromString(clean, 'text/html').body.textContent || '').trim();
+};
+const splitAssertions = (v: string) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+/**
+ * Sheet-style editor for one sub checklist point (client's Excel mock-up): an Excel-like ribbon
+ * over the Audit Procedure, then Assertion / Attachment / Status, and Started / Completed /
+ * Reviewed shortcuts that save and set the status in one step.
+ */
+const SubPointEditor: React.FC<{
+  sub: any;
+  canEditProcedure: boolean;
+  canReview: boolean;
+  isPartner: boolean;
+  saving: boolean;
+  onCancel: () => void;
+  onSave: (data: Record<string, any>) => void;
+  onAttachmentsChanged: () => void;
+  onToast: (type: 'success' | 'error', message: string) => void;
+}> = ({ sub, canEditProcedure, canReview, isPartner, saving, onCancel, onSave, onAttachmentsChanged, onToast }) => {
+  const startHtml = useMemo(() => toEditorHtml(sub.description || ''), [sub.sub_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [procHtml, setProcHtml] = useState(startHtml);
+  const [assertions, setAssertions] = useState<string[]>(() => splitAssertions(sub.assertion));
+  const [custom, setCustom] = useState('');
+  const [status, setStatus] = useState<string>(sub.status === 'Started' ? DRAFT_STATUS : sub.status);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
+  const procedure = fromEditorHtml(procHtml);
+  const procChanged = canEditProcedure && sanitizeHtml(procHtml) !== sanitizeHtml(startHtml) && procedure !== (sub.description || '');
+  const assertionValue = assertions.join(', ');
+  const assertionChanged = assertionValue !== splitAssertions(sub.assertion).join(', ');
+  const currentStatus = sub.status === 'Started' ? DRAFT_STATUS : sub.status;
+
+  const save = (statusOverride?: string) => {
+    if (canEditProcedure && !procedure) {
+      onToast('error', 'Audit procedure text cannot be empty.');
+      return;
+    }
+    const next = statusOverride ?? status;
+    if (next === REVIEWED_STATUS && next !== currentStatus && !canReview) {
+      onToast('error', 'Only reviewers (Senior and above) can mark a point as Reviewed.');
+      return;
+    }
+    const data: Record<string, any> = {};
+    if (procChanged) data.description = procedure;
+    if (assertionChanged) data.assertion = assertionValue;
+    if (next !== currentStatus) data.status = next;
+    if (Object.keys(data).length === 0) {
+      onCancel();
+      return;
+    }
+    onSave(data);
+  };
+
+  const toggle = (a: string) => setAssertions((d) => (d.includes(a) ? d.filter((x) => x !== a) : [...d, a]));
+  const extras = assertions.filter((d) => !(AUDIT_ASSERTIONS as readonly string[]).includes(d));
+  const colHead = 'px-3 py-2 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600';
+
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-start sm:items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-sm overflow-y-auto" onClick={onCancel}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Edit sub checklist point ${sub.sno}`}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 my-auto"
+      >
+        {/* Title bar */}
+        <div className="flex items-center justify-between gap-3 px-5 py-3 rounded-t-2xl bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-900 text-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/15">#{sub.sno}</span>
+            <h3 className="text-sm font-bold truncate">Edit Sub Checklist Point</h3>
+            <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${sub.is_default ? 'bg-white/10 text-slate-200' : 'bg-blue-500/30 text-blue-100'}`}>
+              {sub.is_default ? (
+                <>
+                  <Lock className="w-3 h-3" /> Predefined point
+                </>
+              ) : (
+                <>Added by {sub.creator?.name || 'user'}</>
+              )}
+            </span>
+          </div>
+          <button type="button" onClick={onCancel} aria-label="Close" className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4">
+          {/* Audit Procedure with the Excel-style ribbon */}
+          <div className="rounded-xl border border-slate-200 overflow-visible">
+            <div className={`${colHead} rounded-t-xl flex items-center justify-between`}>
+              <span>Audit Procedure</span>
+              {!canEditProcedure && (
+                <span className="inline-flex items-center gap-1 normal-case tracking-normal font-semibold text-slate-500">
+                  <Lock className="w-3 h-3" /> Predefined — only a Partner can change this text
+                </span>
+              )}
+            </div>
+            <div className="p-2">
+              {canEditProcedure ? (
+                <RichTextEditor ribbon initialHtml={startHtml} placeholder="Describe the audit procedure..." onChange={setProcHtml} onSubmit={() => save()} autoFocus minHeight={120} />
+              ) : (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800">
+                  <RichTextView value={sub.description || ''} />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Assertion | Attachment | Status (like the sheet's columns) */}
+          <div className="grid grid-cols-1 md:grid-cols-[1.3fr_1fr_0.9fr] rounded-xl border border-slate-200 overflow-clip">
+            <div className="md:border-r border-slate-200">
+              <div className={colHead}>Assertion</div>
+              <div className="p-3 space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[...AUDIT_ASSERTIONS, ...extras].map((a) => (
+                    <label
+                      key={a}
+                      className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                        assertions.includes(a) ? 'border-indigo-300 bg-indigo-50 text-indigo-800 font-semibold' : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <input type="checkbox" checked={assertions.includes(a)} onChange={() => toggle(a)} className="accent-indigo-600" />
+                      {a}
+                    </label>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const c = custom.replace(/,/g, ' ').trim();
+                        if (c && !assertions.includes(c)) setAssertions((d) => [...d, c]);
+                        setCustom('');
+                      }
+                    }}
+                    placeholder="Other assertion, then Enter..."
+                    className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="md:border-r border-t md:border-t-0 border-slate-200">
+              <div className={colHead}>Attachment</div>
+              <div className="p-3">
+                <WpRefCell
+                  subId={sub.sub_id}
+                  attachments={sub.attachments || []}
+                  canRemove={() => isPartner}
+                  onChanged={onAttachmentsChanged}
+                  onToast={onToast}
+                />
+                <p className="mt-2 text-[10px] text-slate-400">Files are saved as soon as they finish uploading.</p>
+              </div>
+            </div>
+
+            <div className="border-t md:border-t-0 border-slate-200">
+              <div className={colHead}>Status</div>
+              <div className="p-3 space-y-1.5">
+                {STATUS_OPTIONS.map((st) => {
+                  const sty = STATUS_STYLE[st];
+                  const active = st === status;
+                  const locked = st === REVIEWED_STATUS && !canReview && currentStatus !== REVIEWED_STATUS;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      disabled={locked}
+                      title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : undefined}
+                      onClick={() => setStatus(st)}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                        active ? sty.pill : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      } ${locked ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span className={`w-2.5 h-2.5 rounded-full ${sty.dot}`} />
+                        {statusLabel(st)}
+                      </span>
+                      {active ? <Check className="w-3.5 h-3.5" /> : locked ? <Lock className="w-3 h-3" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer: Started / Completed / Reviewed save-and-mark shortcuts + Save */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-200 bg-slate-50 rounded-b-2xl">
+          <p className="text-[10px] text-slate-500">Ctrl + Enter saves. Editing a reviewed point marks it “Modified Since Reviewed”.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={onCancel} className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
+              Cancel
+            </button>
+            {STATUS_ACTIONS.map(({ status: st, label, icon: Icon }) => {
+              const locked = st === REVIEWED_STATUS && !canReview;
+              const tone = st === DRAFT_STATUS ? 'border-blue-300 text-blue-700 hover:bg-blue-50' : st === 'Completed' ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' : 'border-purple-300 text-purple-700 hover:bg-purple-50';
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  disabled={locked || saving}
+                  title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : `Save and mark ${label}`}
+                  onClick={() => save(st)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border bg-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${tone}`}
+                >
+                  <Icon className="w-3.5 h-3.5" /> {label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => save()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-sm"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};
+
 export const SubChecklist: React.FC = () => {
   const { engagementId: engParam, workingId: wiParam } = useParams();
   const engagementId = Number(engParam);
@@ -626,8 +868,7 @@ export const SubChecklist: React.FC = () => {
 
   const [newPoint, setNewPoint] = useState('');
   const [largeView, setLargeView] = useState(false);
-  const [editingDescId, setEditingDescId] = useState<number | null>(null);
-  const [descDraft, setDescDraft] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
@@ -837,7 +1078,7 @@ export const SubChecklist: React.FC = () => {
 
   // Reset local edit state when moving between checklists
   useEffect(() => {
-    setEditingDescId(null);
+    setEditingId(null);
     setNewPoint('');
     scrolledRef.current = null;
   }, [workingId]);
@@ -948,69 +1189,34 @@ export const SubChecklist: React.FC = () => {
               )}
               <td className="py-3 px-3 text-center font-mono font-bold text-slate-700">{s.sno}</td>
 
-              {/* Audit procedure text */}
+              {/* Audit procedure text (may carry formatting from the editor) */}
               <td className="py-3 px-3">
-                {large || editingDescId !== s.sub_id ? (
-                  <div className="space-y-1">
-                    <p className={`text-slate-900 font-medium leading-relaxed ${large ? 'text-sm' : ''}`}>{s.description}</p>
-                    {!large && (
-                      <span className={`inline-flex items-center gap-2 text-[10px] font-semibold ${s.is_default ? 'text-slate-400' : 'text-blue-700'}`}>
-                        {s.is_default ? (
-                          <span
-                            className="inline-flex items-center gap-1"
-                            title={isPartner ? 'Predefined checklist point' : 'Predefined — only a Partner can edit'}
-                          >
-                            <Lock className="w-3 h-3" /> Predefined point
-                          </span>
-                        ) : (
-                          <span>Added by {s.creator?.name || 'user'}</span>
-                        )}
-                        {canEditDesc(s) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingDescId(s.sub_id);
-                              setDescDraft(s.description);
-                            }}
-                            className="inline-flex items-center gap-0.5 text-blue-700 hover:text-blue-900 cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" /> Edit
-                          </button>
-                        )}
-                      </span>
-                    )}
+                <div className="space-y-1">
+                  <div className={`text-slate-900 font-medium leading-relaxed ${large ? 'text-sm' : ''}`}>
+                    <RichTextView value={s.description || ''} />
                   </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <textarea
-                      rows={2}
-                      autoFocus
-                      value={descDraft}
-                      onChange={(e) => setDescDraft(e.target.value)}
-                      className="w-full text-xs p-2 rounded-lg border border-blue-400 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
-                    />
-                    <div className="flex gap-1.5 justify-end">
+                  {!large && (
+                    <span className={`inline-flex items-center gap-2 text-[10px] font-semibold ${s.is_default ? 'text-slate-400' : 'text-blue-700'}`}>
+                      {s.is_default ? (
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={isPartner ? 'Predefined checklist point' : 'Predefined — only a Partner can edit the text'}
+                        >
+                          <Lock className="w-3 h-3" /> Predefined point
+                        </span>
+                      ) : (
+                        <span>Added by {s.creator?.name || 'user'}</span>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setEditingDescId(null)}
-                        className="px-2 py-1 rounded border border-slate-300 text-[11px] text-slate-600 cursor-pointer"
+                        onClick={() => setEditingId(s.sub_id)}
+                        className="inline-flex items-center gap-0.5 text-blue-700 hover:text-blue-900 cursor-pointer"
                       >
-                        Cancel
+                        <Pencil className="w-3 h-3" /> Edit
                       </button>
-                      <button
-                        type="button"
-                        disabled={!descDraft.trim()}
-                        onClick={() => {
-                          updateMutation.mutate({ subId: s.sub_id, data: { description: descDraft.trim() } });
-                          setEditingDescId(null);
-                        }}
-                        className="px-2.5 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
-                )}
+                    </span>
+                  )}
+                </div>
               </td>
 
               {/* Assertion */}
@@ -1048,7 +1254,7 @@ export const SubChecklist: React.FC = () => {
                     placeholder="Type observations or paste a copied checklist link..."
                     canEdit
                     modalTitle="Audit Observation"
-                    modalSubtitle={`#${s.sno} — ${s.description}`}
+                    modalSubtitle={`#${s.sno} — ${htmlToText(s.description)}`}
                     onSave={(v) => updateMutation.mutate({ subId: s.sub_id, data: { observations_remarks: v } })}
                   />
                 )}
@@ -1070,7 +1276,7 @@ export const SubChecklist: React.FC = () => {
                       canEdit={isReviewer}
                       emptyText={isReviewer ? 'No query' : 'No query raised'}
                       modalTitle="Query"
-                      modalSubtitle={`#${s.sno} — ${s.description}`}
+                      modalSubtitle={`#${s.sno} — ${htmlToText(s.description)}`}
                       onSave={(v) => updateMutation.mutate({ subId: s.sub_id, data: { query_comment: v } })}
                       footer={
                         s.query_comment && s.query_user ? (
@@ -1087,7 +1293,7 @@ export const SubChecklist: React.FC = () => {
                 )}
               </td>
 
-              {/* Status: Save as Draft / Completed / Reviewed */}
+              {/* Status: Started / Completed / Reviewed */}
               <td className="py-3 px-3">
                 <StatusSelect
                   value={s.status}
@@ -1192,7 +1398,7 @@ export const SubChecklist: React.FC = () => {
       </div>
 
       {/* Check list Details */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <div className="bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-900 px-5 py-3 text-white flex items-center justify-between gap-3">
           <h1 className="text-base font-bold tracking-wide flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-teal-300" /> Check list Details
@@ -1255,7 +1461,7 @@ export const SubChecklist: React.FC = () => {
       </div>
 
       {/* Sub Check List */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900">Sub Check List</h2>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -1274,7 +1480,7 @@ export const SubChecklist: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-x-auto">{renderTable(false)}</div>
+        <ScrollTable>{renderTable(false)}</ScrollTable>
 
         {/* Add new point */}
         <form
@@ -1300,10 +1506,10 @@ export const SubChecklist: React.FC = () => {
           </button>
         </form>
 
-        {/* Page-level actions: Save as Draft / Completed / Reviewed */}
+        {/* Page-level actions: Started / Completed / Reviewed */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-200">
           <p className="text-[11px] text-slate-500 max-w-xl">
-            Apply to every point: <b>Save as Draft</b> marks points not started yet, <b>Completed</b> marks every unfinished point, and{' '}
+            Apply to every point: <b>Started</b> marks points not started yet, <b>Completed</b> marks every unfinished point, and{' '}
             <b>Reviewed</b> (reviewers only) marks completed or modified points. Finished or reviewed work is never undone.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -1352,6 +1558,29 @@ export const SubChecklist: React.FC = () => {
         </button>
       </div>
 
+      {/* Sheet-style point editor */}
+      {editingId !== null &&
+        (() => {
+          const sub = subItems.find((x) => x.sub_id === editingId);
+          if (!sub) return null;
+          return (
+            <SubPointEditor
+              key={sub.sub_id}
+              sub={sub}
+              canEditProcedure={canEditDesc(sub)}
+              canReview={isReviewer}
+              isPartner={isPartner}
+              saving={updateMutation.isPending}
+              onCancel={() => setEditingId(null)}
+              onSave={(data) =>
+                updateMutation.mutate({ subId: sub.sub_id, data }, { onSuccess: () => setEditingId(null) })
+              }
+              onAttachmentsChanged={invalidate}
+              onToast={(type, message) => setToast({ type, message })}
+            />
+          );
+        })()}
+
       {/* Large view overlay */}
       {largeView && (
         <div className="fixed inset-0 z-50 bg-white flex flex-col">
@@ -1373,7 +1602,7 @@ export const SubChecklist: React.FC = () => {
             </button>
           </div>
           <div className="flex-1 overflow-auto p-6 space-y-4">
-            <div className="rounded-xl border border-slate-200 overflow-x-auto">{renderTable(true)}</div>
+            <ScrollTable className="rounded-xl border border-slate-200 overflow-clip">{renderTable(true)}</ScrollTable>
           </div>
         </div>
       )}

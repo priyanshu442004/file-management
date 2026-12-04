@@ -70,8 +70,8 @@ export const getVisibleSubordinateRoles = (role: UserRole): UserRole[] => {
 
 /**
  * Stored status values. Display names differ for two legacy values (see STATUS_LABELS):
- * 'In Progress' is shown as "Save as Draft" and 'Pending' as "Reviewed".
- * 'Modified Since Reviewed' is set automatically when a reviewed point is changed.
+ * 'In Progress' (and 'Started') is shown as "Started" and 'Pending' as "Reviewed".
+ * 'Modified Since Reviewed' can be picked by hand and is also set automatically when a reviewed point is changed.
  */
 export type WorkingItemStatus =
   | 'Not Started'
@@ -293,16 +293,16 @@ export const MODIFIED_SINCE_REVIEWED: WorkingItemStatus = 'Modified Since Review
 
 export const STATUS_LABELS: Record<string, string> = {
   'Not Started': 'Not Started',
-  Started: 'Save as Draft',
-  'In Progress': 'Save as Draft',
+  Started: 'Started',
+  'In Progress': 'Started',
   Pending: 'Reviewed',
   Completed: 'Completed',
   'Modified Since Reviewed': 'Modified Since Reviewed',
 };
 export const statusDisplay = (s: string): string => STATUS_LABELS[s] || s;
 
-// Statuses a user picks on a sub checklist point (Excel feedback: Save as Draft / Completed / Reviewed)
-export const SUB_ITEM_ACTION_STATUSES: WorkingItemStatus[] = ['In Progress', 'Completed', 'Pending'];
+// Statuses a user picks on a sub checklist point (Dec 2026 feedback: Started / Completed / Reviewed / Modified Since Reviewed)
+export const SUB_ITEM_ACTION_STATUSES: WorkingItemStatus[] = ['In Progress', 'Completed', 'Pending', 'Modified Since Reviewed'];
 
 // Work on the point is finished (counts towards progress)
 export const DONE_STATUSES: string[] = ['Pending', 'Completed', 'Modified Since Reviewed'];

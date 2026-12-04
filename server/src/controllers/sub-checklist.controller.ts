@@ -20,6 +20,29 @@ import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../mi
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
+/** Visible text of a procedure that may carry editor formatting (HTML). */
+const plainText = (v: string): string =>
+  String(v || '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Formatted procedure text: drop scripts, event handlers and script URLs (the client also sanitises on display). */
+const safeRichText = (v: string): string =>
+  String(v || '')
+    .replace(/<(script|style|iframe|object|embed|template)[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<\/?(script|style|iframe|object|embed|link|meta|template)\b[^>]*>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*("|')?\s*(javascript|data|vbscript):[^"'\s>]*("|')?/gi, '')
+    .trim();
+
 /**
  * Splits a master checklist procedure into a heading and its numbered points.
  * "Revenue from Operations: \n(i)Verify Ind AS 115 compliance, \n(ii) variable consideration, ..."
@@ -260,7 +283,7 @@ export const addSubItem = async (req: AuthenticatedRequest, res: Response): Prom
     });
 
     await recomputeParentStatus(workingId);
-    await logActivity(req, 'ADD_SUB_CHECKLIST', created.sub_id, `Added sub checklist #${created.sno} "${description}" to checklist ${workingId}.`);
+    await logActivity(req, 'ADD_SUB_CHECKLIST', created.sub_id, `Added sub checklist #${created.sno} "${plainText(description)}" to checklist ${workingId}.`);
 
     res.status(201).json({ success: true, data: created });
   } catch (error: any) {
@@ -290,8 +313,8 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
         res.status(403).json({ error: 'Only a Partner can edit predefined checklist points.' });
         return;
       }
-      const d = String(description).trim();
-      if (!d) {
+      const d = safeRichText(String(description));
+      if (!plainText(d)) {
         res.status(400).json({ error: 'Audit procedure text cannot be empty.' });
         return;
       }
@@ -305,10 +328,6 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
     if (status !== undefined) {
       if (!STRICT_STATUSES.includes(status as WorkingItemStatus)) {
         res.status(400).json({ error: `Status must be one of: ${STRICT_STATUSES.map(statusDisplay).join(', ')}` });
-        return;
-      }
-      if (status === MODIFIED_SINCE_REVIEWED) {
-        res.status(400).json({ error: '"Modified Since Reviewed" is set automatically when a reviewed point is changed.' });
         return;
       }
       if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
@@ -400,7 +419,7 @@ export const reorderSubItems = async (req: AuthenticatedRequest, res: Response):
   }
 };
 
-// PUT /working-items/:id/sub-items/status  { status }  (page-level Save as Draft / Completed / Reviewed)
+// PUT /working-items/:id/sub-items/status  { status }  (page-level Started / Completed / Reviewed)
 export const bulkSetSubItemStatus = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const workingId = parseInt(req.params.id, 10);
@@ -413,7 +432,7 @@ export const bulkSetSubItemStatus = async (req: AuthenticatedRequest, res: Respo
     };
     const from = fromByAction[status];
     if (!from) {
-      res.status(400).json({ error: 'Choose Save as Draft, Completed or Reviewed.' });
+      res.status(400).json({ error: 'Choose Started, Completed or Reviewed.' });
       return;
     }
     if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
@@ -469,7 +488,7 @@ export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): P
     }
 
     await recomputeParentStatus(existing.working_id);
-    await logActivity(req, 'REMOVE_SUB_CHECKLIST', subId, `Removed sub checklist "${existing.description}" from checklist ${existing.working_id}.`);
+    await logActivity(req, 'REMOVE_SUB_CHECKLIST', subId, `Removed sub checklist "${plainText(existing.description)}" from checklist ${existing.working_id}.`);
 
     res.json({ success: true });
   } catch (error: any) {

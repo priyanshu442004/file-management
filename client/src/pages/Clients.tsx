@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -641,7 +642,7 @@ export const Clients: React.FC = () => {
                 {gstRows.length === 0 ? (
                   <div className="text-[11px] text-slate-400 italic">No GST registration added (unregistered client).</div>
                 ) : (
-                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <ScrollTable className="rounded-xl border border-slate-200 overflow-clip">
                     <table className="w-full text-xs">
                       <thead className="bg-slate-50 text-slate-600 text-[10px] uppercase">
                         <tr>
@@ -695,7 +696,7 @@ export const Clients: React.FC = () => {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollTable>
                 )}
               </div>
 

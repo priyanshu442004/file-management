@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import api from '../services/api';
 import { History, Search, Download, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
@@ -181,7 +182,7 @@ export const AuditTrail: React.FC = () => {
       </div>
 
       {/* Log table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+      <ScrollTable className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
         <table className="w-full text-xs text-left min-w-[900px]">
           <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
             <tr>
@@ -230,7 +231,7 @@ export const AuditTrail: React.FC = () => {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollTable>
 
       {/* Pagination */}
       {pages > 1 && (
