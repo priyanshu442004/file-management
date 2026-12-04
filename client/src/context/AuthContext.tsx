@@ -6,7 +6,7 @@ interface AuthContextType {
   user: UserDTO | null;
   token: string | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<UserDTO>;
   googleLogin: (email: string, name: string, googleId: string) => Promise<void>;
   updateUserSession: (updatedUser: UserDTO) => void;
   logout: () => void;
@@ -56,6 +56,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('auditflow_token', newToken);
     setToken(newToken);
     setUser(newUser);
+    return newUser as UserDTO;
   };
 
   const googleLogin = async (email: string, name: string, googleId: string) => {

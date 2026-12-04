@@ -22,6 +22,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // The account still has its default password: the server only allows the reset page
+    if (error.response?.status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED') {
+      if (window.location.pathname !== '/reset-password' && window.location.pathname !== '/login') {
+        window.location.href = '/reset-password';
+      }
+      return Promise.reject(error);
+    }
     if (error.response?.status === 401) {
       localStorage.removeItem('auditflow_token');
       localStorage.removeItem('auditflow_user');

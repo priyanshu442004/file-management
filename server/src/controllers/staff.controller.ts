@@ -163,6 +163,7 @@ export const createStaff = async (req: AuthenticatedRequest, res: Response): Pro
           role,
           login_id: loginId,
           auth_provider: 'local',
+          must_change_password: true, // default password: replaced at first login
         },
       });
       linkedUserId = u.user_id;

@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-rou
 import { useAuth } from './context/AuthContext';
 import { Layout } from './components/layout/Layout';
 import { Login } from './pages/Login';
+import { ResetPassword } from './pages/ResetPassword';
 import { Dashboard } from './pages/Dashboard';
 import { Clients } from './pages/Clients';
 import { Engagements } from './pages/Engagements';
@@ -45,7 +46,21 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     return <Navigate to="/login" replace />;
   }
 
+  // Default password: the only page available is the reset page
+  if (user.must_change_password) {
+    return <Navigate to="/reset-password" replace />;
+  }
+
   return <>{children}</>;
+};
+
+/** /reset-password is only for signed-in users who still have to replace their default password. */
+const ResetPasswordRoute: React.FC = () => {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!user.must_change_password) return <Navigate to="/dashboard" replace />;
+  return <ResetPassword />;
 };
 
 const RoleGuard: React.FC<{ allowedRoles: UserRole[]; children: React.ReactNode }> = ({
@@ -72,6 +87,7 @@ export const App: React.FC = () => {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/reset-password" element={<ResetPasswordRoute />} />
 
       <Route
         path="/"

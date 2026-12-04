@@ -37,8 +37,9 @@ export const Login: React.FC = () => {
 
     setLoading(true);
     try {
-      await login(email.trim(), password.trim());
-      navigate(postLoginTarget(), { replace: true });
+      const signedIn = await login(email.trim(), password.trim());
+      // Default password: go straight to the reset page (any deep link is kept for afterwards)
+      navigate(signedIn.must_change_password ? '/reset-password' : postLoginTarget(), { replace: true });
     } catch (err: any) {
       setError(err.response?.data?.error || 'Authentication failed. Please verify email and password.');
     } finally {

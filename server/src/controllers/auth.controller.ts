@@ -79,6 +79,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         role: user.role,
         login_id: user.login_id,
         auth_provider: user.auth_provider,
+        must_change_password: user.must_change_password,
         created_at: user.created_at,
       },
     });
@@ -137,6 +138,7 @@ export const googleLogin = async (req: Request, res: Response): Promise<void> =>
         role: user.role,
         login_id: user.login_id,
         auth_provider: user.auth_provider,
+        must_change_password: user.must_change_password,
         created_at: user.created_at,
       },
     });
@@ -162,6 +164,7 @@ export const getMe = async (req: AuthenticatedRequest, res: Response): Promise<v
         login_id: true,
         auth_provider: true,
         is_active: true,
+        must_change_password: true,
         created_at: true,
       },
     });
@@ -212,7 +215,13 @@ export const updateMyProfile = async (req: AuthenticatedRequest, res: Response):
         res.status(400).json({ error: 'Current password is incorrect.' });
         return;
       }
+      const problem = passwordProblem(new_password);
+      if (problem) {
+        res.status(400).json({ error: problem });
+        return;
+      }
       updateData.password_hash = await bcrypt.hash(new_password, 10);
+      updateData.must_change_password = false;
     }
 
     const updated = await prisma.user.update({
@@ -232,5 +241,73 @@ export const updateMyProfile = async (req: AuthenticatedRequest, res: Response):
     res.json({ success: true, message: 'Profile updated successfully.', user: updated });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+};
+
+/** Returns a reason the password is not acceptable, or null. */
+export const passwordProblem = (pw: unknown): string | null => {
+  if (typeof pw !== 'string' || pw.length < 8) return 'The new password must be at least 8 characters.';
+  if (pw.length > 128) return 'The new password is too long (max 128 characters).';
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'The new password must contain at least one letter and one number.';
+  return null;
+};
+
+// POST /auth/change-password  { new_password, current_password? }
+// current_password is needed unless the account is on its default password (first login).
+export const changePassword = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const { new_password, current_password } = req.body || {};
+    const existing = await prisma.user.findUnique({ where: { user_id: req.user.user_id } });
+    if (!existing) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (!existing.must_change_password) {
+      if (!current_password || !(await bcrypt.compare(current_password, existing.password_hash))) {
+        res.status(400).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+    const problem = passwordProblem(new_password);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+    if (await bcrypt.compare(new_password, existing.password_hash)) {
+      res.status(400).json({ error: 'The new password must be different from the default / current password.' });
+      return;
+    }
+
+    const updated = await prisma.user.update({
+      where: { user_id: existing.user_id },
+      data: { password_hash: await bcrypt.hash(new_password, 10), must_change_password: false },
+      select: {
+        user_id: true,
+        name: true,
+        email: true,
+        role: true,
+        login_id: true,
+        auth_provider: true,
+        is_active: true,
+        must_change_password: true,
+        created_at: true,
+      },
+    });
+    await prisma.auditActivityLog.create({
+      data: {
+        actor_id: existing.user_id,
+        action: 'PASSWORD_CHANGED',
+        entity_type: 'User',
+        entity_id: existing.user_id,
+        details: `${existing.name} set a new password${existing.must_change_password ? ' (first login)' : ''}.`,
+      },
+    });
+    res.json({ success: true, message: 'Password updated.', user: updated });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Could not change the password.' });
   }
 };

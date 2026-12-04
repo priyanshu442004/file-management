@@ -88,6 +88,7 @@ export const createUser = async (req: AuthenticatedRequest, res: Response): Prom
         role,
         login_id: loginId,
         auth_provider: 'local',
+        must_change_password: true, // the person sets their own password at first login
       },
       select: {
         user_id: true,
@@ -158,7 +159,11 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response): Prom
       }
       data.is_active = is_active;
     }
-    if (password) data.password_hash = await bcrypt.hash(password, 10);
+    if (password) {
+      // An admin-set password is temporary: the person must replace it at next login
+      data.password_hash = await bcrypt.hash(password, 10);
+      data.must_change_password = true;
+    }
 
     const updated = await prisma.user.update({
       where: { user_id: userId },

@@ -8,6 +8,7 @@ import { prisma } from './prisma';
  */
 const STATEMENTS = [
   // Dec 2026 sub-checklist feedback: Assertion column + "Modified Since Reviewed" tracking
+  `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "must_change_password" BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "assertion" TEXT`,
   `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "reviewed_at" TIMESTAMP(3)`,
   // Working paper attachments on sub checklist points (Dec 2026)

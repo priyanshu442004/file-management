@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, googleLogin, getMe, updateMyProfile } from '../controllers/auth.controller';
+import { login, googleLogin, getMe, updateMyProfile, changePassword } from '../controllers/auth.controller';
 import {
   listStaff,
   createStaff,
@@ -79,6 +79,7 @@ router.post('/auth/login', login);
 router.post('/auth/google', googleLogin);
 router.get('/auth/me', authenticateToken, getMe);
 router.put('/auth/profile', authenticateToken, updateMyProfile);
+router.post('/auth/change-password', authenticateToken, changePassword);
 
 // --- User Management (Staff module -> Users & Access) ---
 router.get('/users', authenticateToken, listUsers);

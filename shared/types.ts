@@ -94,6 +94,8 @@ export interface UserDTO {
   login_id: string;
   google_id?: string | null;
   is_active?: boolean;
+  /** Set for accounts given a default password: the user must set their own before using the app. */
+  must_change_password?: boolean;
   created_at: string;
 }
 

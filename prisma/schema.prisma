@@ -18,6 +18,7 @@ model User {
   login_id             String
   google_id            String?
   is_active            Boolean                 @default(true)
+  must_change_password Boolean                 @default(false)
   created_at           DateTime                @default(now())
   assigned_activities  AdditionalActivity[]    @relation("AssignedActivityUser")
   uploaded_attachments Attachment[]            @relation("UploadedBy")

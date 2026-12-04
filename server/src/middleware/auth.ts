@@ -9,6 +9,10 @@ if (!process.env.JWT_SECRET) {
 }
 export const JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
 
+// While an account still has its default password, only these API calls are allowed
+const PASSWORD_RESET_ALLOWED = ['/api/auth/me', '/api/auth/change-password'];
+export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
+
 export interface AuthenticatedRequest extends Request {
   user?: {
     user_id: number;
@@ -41,12 +45,20 @@ export const authenticateToken = async (
 
     const user = await prisma.user.findUnique({
       where: { user_id: decoded.user_id },
-      select: { user_id: true, email: true, role: true, name: true, is_active: true },
+      select: { user_id: true, email: true, role: true, name: true, is_active: true, must_change_password: true },
     });
 
     if (!user || !user.is_active) {
       res.status(403).json({ error: 'User account is inactive or not found.' });
       return;
+    }
+
+    if (user.must_change_password) {
+      const path = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '');
+      if (!PASSWORD_RESET_ALLOWED.includes(path)) {
+        res.status(403).json({ error: 'Please set a new password before continuing.', code: PASSWORD_CHANGE_REQUIRED });
+        return;
+      }
     }
 
     req.user = {
