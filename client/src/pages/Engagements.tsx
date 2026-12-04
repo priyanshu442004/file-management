@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -30,12 +30,14 @@ export const Engagements: React.FC = () => {
   const [auditTypeId, setAuditTypeId] = useState<string>('1');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
-  const [performerId, setPerformerId] = useState<string>('');
-  const [reviewerId, setReviewerId] = useState<string>('');
+  const [performerIds, setPerformerIds] = useState<number[]>([]);
+  const [reviewerIds, setReviewerIds] = useState<number[]>([]);
+  const [staffSearch, setStaffSearch] = useState('');
   const [partnerId, setPartnerId] = useState<string>('');
   const [signingDate, setSigningDate] = useState<string>('');
   const [archivalDate, setArchivalDate] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Partner-only Signing / Archival date editor
   const [datesEng, setDatesEng] = useState<any | null>(null);
@@ -44,6 +46,11 @@ export const Engagements: React.FC = () => {
   const [datesError, setDatesError] = useState<string | null>(null);
   const isPartner = hasRole(currentUser?.role, PARTNER_ROLES);
   const toInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+  // No back-dated entries: date pickers start from today (local date)
+  const today = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
   const fmtDate = (d?: string | null) =>
     d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Not set';
   // Archival: engagement file to be assembled within 60 days of the report date (SQC 1 / SA 230)
@@ -96,25 +103,34 @@ export const Engagements: React.FC = () => {
   const { data: users } = useQuery<UserDTO[]>({
     queryKey: ['users'],
     queryFn: async () => {
-      const res = await api.get('/users');
+      // Every staff member can be assigned, whatever the caller's level
+      const res = await api.get('/users', { params: { all: 'true' } });
       return res.data.data;
     },
   });
+  const activeStaff = useMemo(
+    () => (users || []).filter((u: any) => u.is_active !== false).sort((a, b) => a.name.localeCompare(b.name)),
+    [users]
+  );
 
   const createEngagementMutation = useMutation({
     mutationFn: async (payload: any) => {
       const res = await api.post('/engagements', payload);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       queryClient.invalidateQueries({ queryKey: ['engagements'] });
       queryClient.invalidateQueries({ queryKey: ['dashboardMetrics'] });
+      setNotice(res?.message || 'Audit engagement created.');
       setShowModal(false);
       setClientId('');
       setStartDate('');
       setEndDate('');
       setSigningDate('');
       setArchivalDate('');
+      setPerformerIds([]);
+      setReviewerIds([]);
+      setPartnerId('');
       setErrorMsg(null);
     },
     onError: (err: any) => {
@@ -136,10 +152,26 @@ export const Engagements: React.FC = () => {
       return;
     }
 
-    const team = [];
-    if (performerId) team.push({ user_id: performerId, role: 'Article Trainee' });
-    if (reviewerId) team.push({ user_id: reviewerId, role: 'Senior' });
-    if (partnerId) team.push({ user_id: partnerId, role: 'Partner' });
+    if (startDate < today) {
+      setErrorMsg('Back-dated engagements are not allowed: the start date cannot be before today.');
+      return;
+    }
+    if ((signingDate && signingDate < today) || (archivalDate && archivalDate < today)) {
+      setErrorMsg('Signing and archival dates cannot be in the past.');
+      return;
+    }
+    if (performerIds.length === 0 || reviewerIds.length === 0) {
+      setErrorMsg('Select at least one staff member under Performed By and one under Reviewed By.');
+      return;
+    }
+
+    const team: { user_id: number; role: string }[] = [
+      ...performerIds.map((id) => ({ user_id: id, role: 'Performer' })),
+      ...reviewerIds.map((id) => ({ user_id: id, role: 'Reviewer' })),
+    ];
+    if (partnerId && !performerIds.includes(Number(partnerId)) && !reviewerIds.includes(Number(partnerId))) {
+      team.push({ user_id: Number(partnerId), role: 'Partner' });
+    }
 
     createEngagementMutation.mutate({
       client_id: clientId,
@@ -170,6 +202,16 @@ export const Engagements: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div role="status" className="flex items-start justify-between gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-medium">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
+          </span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
@@ -310,7 +352,7 @@ export const Engagements: React.FC = () => {
                 <div className="text-right">
                   <div className="text-lg font-bold text-slate-900">{eng.stats?.percent || 0}%</div>
                   <div className="text-[10px] text-slate-400">
-                    {eng.stats?.completedOrPending || 0} / {eng.stats?.total || 49} Procedures Done/Pending
+                    {eng.stats?.completedOrPending || 0} / {eng.stats?.total || 49} Procedures Completed / Reviewed
                   </div>
                 </div>
 
@@ -337,7 +379,8 @@ export const Engagements: React.FC = () => {
 
       {/* Launch Engagement Modal with Strict 45-Day Period Validation */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm">
+          <div className="flex min-h-full items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full p-6 text-xs">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <div>
@@ -347,13 +390,6 @@ export const Engagements: React.FC = () => {
                 Max 45 Days Rule
               </span>
             </div>
-
-            {errorMsg && (
-              <div className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs flex items-center space-x-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
@@ -414,20 +450,28 @@ export const Engagements: React.FC = () => {
                     <input
                       type="date"
                       required
+                      min={today}
                       value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
                       className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                     />
+                    {startDate && startDate < today && (
+                      <p className="mt-1 text-[10px] font-semibold text-red-600">Back-dated entry not allowed: pick today or a later date.</p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-600 mb-1">Target End Date *</label>
                     <input
                       type="date"
                       required
+                      min={startDate || today}
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
                       className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                     />
+                    {endDate && endDate < today && (
+                      <p className="mt-1 text-[10px] font-semibold text-red-600">Back-dated entry not allowed: pick today or a later date.</p>
+                    )}
                   </div>
                 </div>
 
@@ -453,6 +497,7 @@ export const Engagements: React.FC = () => {
                       <label className="block text-[11px] text-slate-600 mb-1">Signing Date</label>
                       <input
                         type="date"
+                        min={today}
                         value={signingDate}
                         onChange={(e) => {
                           setSigningDate(e.target.value);
@@ -460,82 +505,107 @@ export const Engagements: React.FC = () => {
                         }}
                         className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
+                      {signingDate && signingDate < today && (
+                        <p className="mt-1 text-[10px] font-semibold text-red-600">Back-dated entry not allowed: pick today or a later date.</p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">Archival Date</label>
                       <input
                         type="date"
                         value={archivalDate}
-                        min={signingDate || undefined}
+                        min={signingDate || today}
                         onChange={(e) => setArchivalDate(e.target.value)}
                         className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
+                      {archivalDate && archivalDate < today && (
+                        <p className="mt-1 text-[10px] font-semibold text-red-600">Back-dated entry not allowed: pick today or a later date.</p>
+                      )}
                     </div>
                   </div>
                   <p className="text-[10px] text-emerald-800">Archival date is suggested as 60 days after signing; you can change it.</p>
                 </div>
               )}
 
-              {/* Team assignment */}
+              {/* Team assignment: all staff, multi-select, nothing auto-assigned */}
               <div className="space-y-2">
-                <label className="block font-semibold text-slate-700">Audit Team Assignment</label>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[10px] text-slate-500 uppercase">Performed By</label>
-                    <select
-                      value={performerId}
-                      onChange={(e) => setPerformerId(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
-                    >
-                      <option value="">Auto-assign</option>
-                      {users
-                        ?.filter((u) => ['Article Trainee', 'Senior'].includes(u.role))
-                        .map((u) => (
-                          <option key={u.user_id} value={u.user_id}>
-                            {u.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-500 uppercase">Reviewed By</label>
-                    <select
-                      value={reviewerId}
-                      onChange={(e) => setReviewerId(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
-                    >
-                      <option value="">Auto-assign</option>
-                      {users
-                        ?.filter((u) => ['Senior', 'Manager'].includes(u.role))
-                        .map((u) => (
-                          <option key={u.user_id} value={u.user_id}>
-                            {u.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] text-slate-500 uppercase">Partner</label>
-                    <select
-                      value={partnerId}
-                      onChange={(e) => setPartnerId(e.target.value)}
-                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
-                    >
-                      <option value="">Auto-assign</option>
-                      {users
-                        ?.filter((u) => ['Partner', 'Quality Partner'].includes(u.role))
-                        .map((u) => (
-                          <option key={u.user_id} value={u.user_id}>
-                            {u.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block font-semibold text-slate-700">Audit Team Assignment *</label>
+                  <input
+                    type="search"
+                    value={staffSearch}
+                    onChange={(e) => setStaffSearch(e.target.value)}
+                    placeholder="Search staff..."
+                    aria-label="Search staff"
+                    className="w-40 px-2.5 py-1 border border-slate-300 rounded-lg bg-white text-[11px] focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    { title: 'Performed By', ids: performerIds, set: setPerformerIds, other: reviewerIds },
+                    { title: 'Reviewed By', ids: reviewerIds, set: setReviewerIds, other: performerIds },
+                  ].map(({ title, ids, set, other }) => (
+                    <fieldset key={title} className="min-w-0 rounded-lg border border-slate-300 bg-white">
+                      <legend className="ml-2 px-1 text-[10px] text-slate-500 uppercase font-semibold">
+                        {title} ({ids.length} selected)
+                      </legend>
+                      <div className="max-h-40 overflow-y-auto px-2 pb-2 space-y-0.5">
+                        {activeStaff
+                          .filter((u) => !staffSearch || `${u.name} ${u.role}`.toLowerCase().includes(staffSearch.toLowerCase()))
+                          .map((u) => {
+                            const checked = ids.includes(u.user_id);
+                            const taken = other.includes(u.user_id);
+                            return (
+                              <label
+                                key={u.user_id}
+                                title={taken ? `Already selected under the other list` : `${u.name} (${u.role})`}
+                                className={`flex items-center gap-2 px-1.5 py-1 rounded text-[11px] ${
+                                  taken ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={taken}
+                                  checked={checked}
+                                  onChange={() => set(checked ? ids.filter((x) => x !== u.user_id) : [...ids, u.user_id])}
+                                  className="accent-blue-600"
+                                />
+                                <span className="min-w-0 flex-1 font-medium text-slate-800 truncate">{u.name}</span>
+                                <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">{u.role}</span>
+                              </label>
+                            );
+                          })}
+                        {activeStaff.length === 0 && <p className="text-[11px] text-slate-400 p-1">No staff found.</p>}
+                      </div>
+                    </fieldset>
+                  ))}
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500 uppercase">Partner</label>
+                  <select
+                    value={partnerId}
+                    onChange={(e) => setPartnerId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-xs"
+                  >
+                    <option value="">Not assigned</option>
+                    {activeStaff
+                      .filter((u) => ['Partner', 'Quality Partner'].includes(u.role))
+                      .map((u) => (
+                        <option key={u.user_id} value={u.user_id}>
+                          {u.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <p className="text-[10px] text-slate-500">Everyone selected gets an email when the engagement is created.</p>
               </div>
 
+              {errorMsg && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -553,6 +623,7 @@ export const Engagements: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
           </div>
         </div>
       )}

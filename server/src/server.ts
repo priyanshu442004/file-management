@@ -6,6 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import apiRoutes from './routes/api.routes';
 import { errorHandler } from './middleware/errorHandler';
+import { ensureSchema } from './lib/schema-guard';
 import { UPLOAD_DIR, IS_SERVERLESS, readUploadedFile } from './middleware/upload';
 
 const app = express();
@@ -74,6 +75,12 @@ app.get('/api/health', (_req, res) => {
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
+});
+// Make sure additive schema changes exist before any query touches them
+app.use('/api', (_req, res, next) => {
+  ensureSchema()
+    .then(() => next())
+    .catch((err) => res.status(503).json({ error: `Database is not ready: ${err.message}` }));
 });
 app.use('/api', apiRoutes);
 

@@ -2,7 +2,7 @@ import { Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { UserRole, getVisibleSubordinateRoles } from '../../../shared/types';
+import { UserRole, getVisibleSubordinateRoles, canRemove } from '../../../shared/types';
 
 export const listUsers = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
@@ -151,7 +151,13 @@ export const updateUser = async (req: AuthenticatedRequest, res: Response): Prom
       }
       data.role = role;
     }
-    if (typeof is_active === 'boolean') data.is_active = is_active;
+    if (typeof is_active === 'boolean') {
+      if (!is_active && targetUser.is_active && !canRemove(callerRole)) {
+        res.status(403).json({ error: 'Only a Partner can deactivate (remove) a login.' });
+        return;
+      }
+      data.is_active = is_active;
+    }
     if (password) data.password_hash = await bcrypt.hash(password, 10);
 
     const updated = await prisma.user.update({

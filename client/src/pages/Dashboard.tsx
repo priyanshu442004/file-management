@@ -268,11 +268,11 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* 2. Total Personnel */}
+            {/* 2. Staff */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  Total Personnel
+                  Staff
                 </span>
                 <div className="w-6 h-6 rounded-md bg-purple-50 flex items-center justify-center text-purple-600">
                   <Users className="w-3.5 h-3.5" />
@@ -436,7 +436,7 @@ export const Dashboard: React.FC = () => {
                         <div
                           style={{ width: `${p.procs > 0 ? (p.pending / p.procs) * 100 : 0}%` }}
                           className="bg-purple-600 h-full"
-                          title={`Pending Review: ${p.pending}`}
+                          title={`Completed / Reviewed: ${p.pending}`}
                         ></div>
                         <div
                           style={{ width: `${p.procs > 0 ? (p.inProg / p.procs) * 100 : 0}%` }}
@@ -468,10 +468,10 @@ export const Dashboard: React.FC = () => {
                   <span className="w-2 h-2 rounded-xs bg-amber-500"></span> Started
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-blue-600"></span> In progress
+                  <span className="w-2 h-2 rounded-xs bg-blue-600"></span> Save as Draft
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-xs bg-purple-600"></span> Pending review
+                  <span className="w-2 h-2 rounded-xs bg-purple-600"></span> Completed / Reviewed
                 </span>
               </div>
             </div>
@@ -523,7 +523,7 @@ export const Dashboard: React.FC = () => {
                       strokeDasharray={`${inProgressDash} ${circ}`}
                       strokeDashoffset={inProgOffset}
                     />
-                    {/* 4. Pending Review */}
+                    {/* 4. Completed / Reviewed */}
                     <circle
                       cx="50"
                       cy="50"
@@ -563,7 +563,7 @@ export const Dashboard: React.FC = () => {
                   <div className="p-2 rounded-lg bg-blue-50/50 border border-blue-100 flex items-center justify-between">
                     <div className="flex items-center space-x-1.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-                      <span className="text-slate-600 text-[11px]">In progress</span>
+                      <span className="text-slate-600 text-[11px]">Save as Draft</span>
                     </div>
                     <span className="font-bold text-blue-900">{inProgressCount} ({inProgressPct}%)</span>
                   </div>
@@ -571,7 +571,7 @@ export const Dashboard: React.FC = () => {
                   <div className="p-2 rounded-lg bg-purple-50/50 border border-purple-100 flex items-center justify-between">
                     <div className="flex items-center space-x-1.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-purple-600"></span>
-                      <span className="text-slate-600 text-[11px]">Pending review</span>
+                      <span className="text-slate-600 text-[11px]">Completed / Reviewed</span>
                     </div>
                     <span className="font-bold text-purple-900">{pendingCount} ({pendingPct}%)</span>
                   </div>
@@ -777,7 +777,7 @@ export const Dashboard: React.FC = () => {
                 <div className="flex items-start space-x-2.5">
                   <span className="w-2 h-2 rounded-full bg-purple-600 mt-1 shrink-0"></span>
                   <p className="text-slate-700">
-                    <strong>7 procedures are pending review:</strong> Clearing them unlocks Inquiries and Financial Statements.
+                    <strong>7 procedures are awaiting review:</strong> Clearing them unlocks Inquiries and Financial Statements.
                   </p>
                 </div>
 
@@ -995,8 +995,8 @@ export const Dashboard: React.FC = () => {
                     <th className="py-2.5 px-2 text-center">ASSIGNED</th>
                     <th className="py-2.5 px-2 text-center">NOT STARTED</th>
                     <th className="py-2.5 px-2 text-center">STARTED</th>
-                    <th className="py-2.5 px-2 text-center">IN PROGRESS</th>
-                    <th className="py-2.5 px-2 text-center">PENDING</th>
+                    <th className="py-2.5 px-2 text-center">SAVE AS DRAFT</th>
+                    <th className="py-2.5 px-2 text-center">COMPLETED / REVIEWED</th>
                     <th className="py-2.5 px-3 text-center">PROGRESS</th>
                   </tr>
                 </thead>
@@ -1136,7 +1136,7 @@ export const Dashboard: React.FC = () => {
                   <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-100 flex flex-col justify-center">
                     <div className="text-3xl font-black text-purple-600 leading-none">7</div>
                     <div className="text-xs text-slate-600 font-medium mt-2">
-                      Pending review
+                      Completed / Reviewed
                     </div>
                   </div>
 
@@ -1253,7 +1253,7 @@ export const Dashboard: React.FC = () => {
 
       {/* Footer Note from PDF */}
       <div className="pt-4 border-t border-slate-200 text-center text-[10px] text-slate-400 font-medium">
-        Audit Financial File Management System | 360° Dashboard Report | Figures from the dashboard: 3 clients, 6 personnel, 1 engagement, 49 procedures, 26% progress.
+        Audit Financial File Management System | 360° Dashboard Report | Figures from the dashboard: 3 clients, 6 staff, 1 engagement, 49 procedures, 26% progress.
       </div>
 
       {/* ========================================================================= */}
@@ -1363,7 +1363,7 @@ export const Dashboard: React.FC = () => {
                           {selectedClientModal.pendingCount ?? 7}
                         </div>
                         <div className="text-[10px] text-purple-700 uppercase mt-0.5 font-semibold">
-                          Pending Review
+                          Completed / Reviewed
                         </div>
                       </div>
                     </div>

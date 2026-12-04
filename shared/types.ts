@@ -27,6 +27,11 @@ export const REVIEWER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Q
 // Partner-only engagement information (Signing Date, Archival Date, UDIN sign-off)
 export const PARTNER_ROLES: UserRole[] = ['Super Admin', 'Partner', 'Quality Partner'];
 
+// Removing anything (sub checklist points, attachments, documents, staff) and editing
+// the predefined master-checklist points is reserved for partners (client feedback, Dec 2026)
+export const REMOVE_ROLES: UserRole[] = PARTNER_ROLES;
+export const canRemove = (role: string | undefined | null): boolean => hasRole(role, REMOVE_ROLES);
+
 // Staff onboarding & user provisioning
 export const STAFF_MANAGER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Manager'];
 
@@ -63,7 +68,18 @@ export const getVisibleSubordinateRoles = (role: UserRole): UserRole[] => {
   return ['Article Trainee'];
 };
 
-export type WorkingItemStatus = 'Not Started' | 'Started' | 'In Progress' | 'Pending' | 'Completed';
+/**
+ * Stored status values. Display names differ for two legacy values (see STATUS_LABELS):
+ * 'In Progress' is shown as "Save as Draft" and 'Pending' as "Reviewed".
+ * 'Modified Since Reviewed' is set automatically when a reviewed point is changed.
+ */
+export type WorkingItemStatus =
+  | 'Not Started'
+  | 'Started'
+  | 'In Progress'
+  | 'Pending'
+  | 'Completed'
+  | 'Modified Since Reviewed';
 
 export type ReviewDecision = 'Approved' | 'Returned' | 'Requires Clarification';
 
@@ -265,6 +281,42 @@ export const STRICT_STATUSES: WorkingItemStatus[] = [
   'In Progress',
   'Pending',
   'Completed',
+  'Modified Since Reviewed',
 ];
+
+// Stored value of the "Reviewed" status (kept as 'Pending' so existing data and reports keep working)
+export const REVIEWED_STATUS: WorkingItemStatus = 'Pending';
+export const DRAFT_STATUS: WorkingItemStatus = 'In Progress';
+export const MODIFIED_SINCE_REVIEWED: WorkingItemStatus = 'Modified Since Reviewed';
+
+export const STATUS_LABELS: Record<string, string> = {
+  'Not Started': 'Not Started',
+  Started: 'Save as Draft',
+  'In Progress': 'Save as Draft',
+  Pending: 'Reviewed',
+  Completed: 'Completed',
+  'Modified Since Reviewed': 'Modified Since Reviewed',
+};
+export const statusDisplay = (s: string): string => STATUS_LABELS[s] || s;
+
+// Statuses a user picks on a sub checklist point (Excel feedback: Save as Draft / Completed / Reviewed)
+export const SUB_ITEM_ACTION_STATUSES: WorkingItemStatus[] = ['In Progress', 'Completed', 'Pending'];
+
+// Work on the point is finished (counts towards progress)
+export const DONE_STATUSES: string[] = ['Pending', 'Completed', 'Modified Since Reviewed'];
+export const isDoneStatus = (s: string): boolean => DONE_STATUSES.includes(s);
+
+// Standard financial statement assertions (SA 315) offered in the sub checklist Assertion column
+export const AUDIT_ASSERTIONS = [
+  'Existence',
+  'Occurrence',
+  'Completeness',
+  'Accuracy',
+  'Cut-off',
+  'Classification',
+  'Valuation & Allocation',
+  'Rights & Obligations',
+  'Presentation & Disclosure',
+] as const;
 
 export const MAX_WORKING_DAYS = 45;

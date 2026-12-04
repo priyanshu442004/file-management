@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { CATEGORY_TO_PHASE_MAP, BLUEPRINT_PHASES, UserRole, getVisibleSubordinateRoles } from '../../../shared/types';
+import { CATEGORY_TO_PHASE_MAP, BLUEPRINT_PHASES, UserRole, getVisibleSubordinateRoles, isDoneStatus } from '../../../shared/types';
 
 export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
@@ -86,7 +86,7 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
       notStarted: workingItems.filter((w) => w.status === 'Not Started').length,
       started: workingItems.filter((w) => w.status === 'Started').length,
       inProgress: workingItems.filter((w) => w.status === 'In Progress').length,
-      pending: workingItems.filter((w) => w.status === 'Pending' || w.status === 'Completed').length,
+      pending: workingItems.filter((w) => isDoneStatus(w.status)).length,
       total: workingItems.length,
     };
 
@@ -96,7 +96,7 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
         (w) => CATEGORY_TO_PHASE_MAP[w.checklist_item.phase_category] === phase
       );
       const total = itemsInPhase.length;
-      const completed = itemsInPhase.filter((w) => w.status === 'Pending' || w.status === 'Completed').length;
+      const completed = itemsInPhase.filter((w) => isDoneStatus(w.status)).length;
       const inProgress = itemsInPhase.filter((w) => w.status === 'In Progress').length;
       const started = itemsInPhase.filter((w) => w.status === 'Started').length;
       const notStarted = itemsInPhase.filter((w) => w.status === 'Not Started').length;
@@ -123,7 +123,7 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
 
       const wis = eng.working_items || [];
       const totalWp = wis.length;
-      const pending = wis.filter((w) => w.status === 'Pending' || w.status === 'Completed').length;
+      const pending = wis.filter((w) => isDoneStatus(w.status)).length;
       const inProgress = wis.filter((w) => w.status === 'In Progress').length;
       const started = wis.filter((w) => w.status === 'Started').length;
       const notStarted = wis.filter((w) => w.status === 'Not Started').length;
@@ -181,7 +181,7 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
 
       const wis = activeEng.working_items || [];
       const totalWp = wis.length;
-      const pending = wis.filter((w) => w.status === 'Pending' || w.status === 'Completed').length;
+      const pending = wis.filter((w) => isDoneStatus(w.status)).length;
       const inProgress = wis.filter((w) => w.status === 'In Progress').length;
       const started = wis.filter((w) => w.status === 'Started').length;
       const notStarted = wis.filter((w) => w.status === 'Not Started').length;
@@ -202,7 +202,7 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
           (w) => CATEGORY_TO_PHASE_MAP[w.checklist_item.phase_category] === phase
         );
         const t = items.length;
-        const comp = items.filter((w) => w.status === 'Pending' || w.status === 'Completed').length;
+        const comp = items.filter((w) => isDoneStatus(w.status)).length;
         const inP = items.filter((w) => w.status === 'In Progress').length;
         const st = items.filter((w) => w.status === 'Started').length;
         const nSt = items.filter((w) => w.status === 'Not Started').length;

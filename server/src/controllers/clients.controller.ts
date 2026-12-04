@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { canRemove } from '../../../shared/types';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
@@ -200,6 +201,10 @@ export const updateClient = async (req: AuthenticatedRequest, res: Response): Pr
 
     // Simple activate / deactivate toggle
     if (Object.keys(body).length === 1 && typeof body.is_active === 'boolean') {
+      if (!body.is_active && !canRemove(req.user?.role)) {
+        res.status(403).json({ error: 'Only a Partner can deactivate (remove) a client.' });
+        return;
+      }
       const updated = await prisma.client.update({
         where: { client_id: clientId },
         data: { is_active: body.is_active },
@@ -222,6 +227,18 @@ export const updateClient = async (req: AuthenticatedRequest, res: Response): Pr
     if (gErr) {
       res.status(400).json({ error: gErr });
       return;
+    }
+    // Removing saved contacts or GST registrations is reserved for partners
+    if (!canRemove(req.user?.role)) {
+      const before = await prisma.client.findUnique({
+        where: { client_id: clientId },
+        select: { gst_registrations: true, _count: { select: { points_of_contact: true } } },
+      });
+      const beforeGst = Array.isArray(before?.gst_registrations) ? (before!.gst_registrations as any[]).length : 0;
+      if (before && (contacts.length < before._count.points_of_contact || regs.length < beforeGst)) {
+        res.status(403).json({ error: 'Only a Partner can remove saved contacts or GST registrations.' });
+        return;
+      }
     }
 
     const updated = await prisma.$transaction(async (tx) => {

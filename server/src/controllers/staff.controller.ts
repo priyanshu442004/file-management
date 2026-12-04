@@ -1,7 +1,19 @@
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
+import bcrypt from 'bcryptjs';
 import { persistUploadedFile } from '../middleware/upload';
+import { DESIGNATION_ROLES, UserRole, canRemove, getVisibleSubordinateRoles } from '../../../shared/types';
+import { sendMail, renderMail, APP_URL } from '../lib/mailer';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Next firm login ID in the AS-001, AS-002 ... series used for staff accounts. */
+const nextLoginId = async (): Promise<string> => {
+  const rows = await prisma.user.findMany({ where: { login_id: { startsWith: 'AS-' } }, select: { login_id: true } });
+  const max = rows.reduce((m, r) => Math.max(m, parseInt(r.login_id.slice(3), 10) || 0), 0);
+  return `AS-${String(max + 1).padStart(3, '0')}`;
+};
 
 const parseJsonArray = (val: any): any[] => {
   if (Array.isArray(val)) return val;
@@ -95,7 +107,32 @@ export const createStaff = async (req: AuthenticatedRequest, res: Response): Pro
       official_email,
       admin_remarks,
       user_id,
+      login_email,
+      login_password,
     } = req.body;
+
+    // Staff log in with their Mail ID and a default password set here (client feedback, Dec 2026)
+    const loginEmail = String(login_email || official_email || '').trim().toLowerCase();
+    if (!user_id) {
+      if (!EMAIL_RE.test(loginEmail)) {
+        res.status(400).json({ error: 'Mail ID of the staff member is required for login.' });
+        return;
+      }
+      if (!login_password || String(login_password).length < 6) {
+        res.status(400).json({ error: 'A default password of at least 6 characters is required for login.' });
+        return;
+      }
+      if (await prisma.user.findUnique({ where: { email: loginEmail } })) {
+        res.status(400).json({ error: `A login with the Mail ID ${loginEmail} already exists.` });
+        return;
+      }
+      const callerRole = (req.user?.role || 'Article Trainee') as UserRole;
+      const role = (DESIGNATION_ROLES as string[]).includes(designation) ? (designation as UserRole) : 'Article Trainee';
+      if (callerRole !== 'Super Admin' && !getVisibleSubordinateRoles(callerRole).includes(role)) {
+        res.status(403).json({ error: `As a ${callerRole} you cannot create a login with the designation ${role}.` });
+        return;
+      }
+    }
 
     if (!first_name || !last_name || !aadhar_number || !pan_number || !bank_account_no) {
       res.status(400).json({
@@ -113,9 +150,28 @@ export const createStaff = async (req: AuthenticatedRequest, res: Response): Pro
     const empCode = `TEMP-${Date.now().toString().slice(-6)}`;
     const tempExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
+    let linkedUserId: number | null = user_id ? parseInt(user_id, 10) : null;
+    let createdLogin: { login_id: string; email: string } | null = null;
+    if (!linkedUserId) {
+      const role = (DESIGNATION_ROLES as string[]).includes(designation) ? designation : 'Article Trainee';
+      const loginId = await nextLoginId();
+      const u = await prisma.user.create({
+        data: {
+          name: `${String(first_name).trim()} ${String(last_name).trim()}`.trim(),
+          email: loginEmail,
+          password_hash: await bcrypt.hash(String(login_password), 10),
+          role,
+          login_id: loginId,
+          auth_provider: 'local',
+        },
+      });
+      linkedUserId = u.user_id;
+      createdLogin = { login_id: loginId, email: loginEmail };
+    }
+
     const staff = await prisma.staffProfile.create({
       data: {
-        user_id: user_id ? parseInt(user_id, 10) : null,
+        user_id: linkedUserId,
         emp_code: empCode,
         id_type: 'Temp',
         approval_status: 'Pending',
@@ -148,7 +204,7 @@ export const createStaff = async (req: AuthenticatedRequest, res: Response): Pro
         committed_increment_amount: committed_increment_amount || null,
         official_email_app: official_email_app || null,
         official_mobile: official_mobile || null,
-        official_email: official_email || null,
+        official_email: official_email || (createdLogin ? createdLogin.email : null),
         joining_letter_url: await extractFileUrl(files, 'joining_letter'),
         offer_letter_url: await extractFileUrl(files, 'offer_letter'),
         memo_misconduct_url: await extractFileUrl(files, 'memo_misconduct'),
@@ -169,10 +225,33 @@ export const createStaff = async (req: AuthenticatedRequest, res: Response): Pro
       });
     }
 
+    let mailNote = '';
+    if (createdLogin) {
+      const mail = await sendMail(
+        createdLogin.email,
+        'Your login for the Agarwal & Saxena audit system',
+        renderMail(
+          'Your login account is ready',
+          [
+            `Dear ${staff.first_name} ${staff.last_name},`,
+            'A login has been created for you on the audit engagement management system.',
+            `Mail ID: ${createdLogin.email}`,
+            `Login ID: ${createdLogin.login_id}`,
+            'Password: the default password given to you by the office. Please change it after your first sign-in.',
+          ],
+          { label: 'Sign in', url: `${APP_URL}/login` }
+        )
+      );
+      mailNote = mail.sent ? ' Login details emailed.' : '';
+    }
+
     res.status(201).json({
       success: true,
-      message: `Temporary Staff ID ${staff.emp_code} created (valid for 7 days pending Admin approval).`,
+      message: `Temporary Staff ID ${staff.emp_code} created (valid for 7 days pending Admin approval).${
+        createdLogin ? ` Login ID ${createdLogin.login_id} created for ${createdLogin.email}.` : ''
+      }${mailNote}`,
       data: staff,
+      login: createdLogin,
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -284,6 +363,15 @@ export const decideStaffApproval = async (req: AuthenticatedRequest, res: Respon
       return;
     }
 
+    if (decision === 'Deleted' && !canRemove(req.user?.role)) {
+      res.status(403).json({ error: 'Only a Partner can reject or terminate staff.' });
+      return;
+    }
+    if (decision !== 'Deleted' && !['Super Admin', 'Admin'].includes(req.user?.role || '')) {
+      res.status(403).json({ error: 'Only an Admin can approve staff or mark them for review.' });
+      return;
+    }
+
     const existing = await prisma.staffProfile.findUnique({ where: { staff_id: staffId } });
     if (!existing) {
       res.status(404).json({ error: 'Staff profile not found.' });
@@ -330,6 +418,10 @@ export const decideStaffApproval = async (req: AuthenticatedRequest, res: Respon
       where: { staff_id: staffId },
       data: updateData,
     });
+    if (existing.user_id) {
+      // Terminated staff can no longer sign in; approval / review re-enables the login
+      await prisma.user.update({ where: { user_id: existing.user_id }, data: { is_active: decision !== 'Deleted' } });
+    }
 
     if (req.user) {
       await prisma.auditActivityLog.create({

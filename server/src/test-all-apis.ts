@@ -161,7 +161,7 @@ async function runTests() {
       .send({ submission_notes: 'Submitting completed working paper for reviewer sign-off.' });
     assert(
       submitRes.status === 200 &&
-        submitRes.body.data.status === 'Pending' &&
+        submitRes.body.data.status === 'Completed' &&
         !!submitRes.body.data.submitted_at,
       'Module 5: Performer submission stamps submitted_at and transitions status to Pending'
     );

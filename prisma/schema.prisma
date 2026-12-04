@@ -311,6 +311,8 @@ model SubChecklistItem {
   description          String
   is_default           Boolean      @default(false)
   status               String       @default("Not Started")
+  assertion            String? // comma-separated audit assertions (Existence, Completeness, ...)
+  reviewed_at          DateTime? // last time the point was marked Reviewed
   working_paper_ref    String?
   observations_remarks String?
   query_comment        String?

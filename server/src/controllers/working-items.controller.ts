@@ -147,7 +147,7 @@ export const submitWorkingItem = async (req: AuthenticatedRequest, res: Response
       prisma.workingItem.update({
         where: { working_id: workingId },
         data: {
-          status: 'Pending', // Status is Pending review
+          status: 'Completed', // Submitted work awaits review; 'Pending' is shown as Reviewed
           submitted_at: now,
           observations_remarks: observations_remarks !== undefined ? observations_remarks : item.observations_remarks,
           working_paper_ref: working_paper_ref !== undefined ? working_paper_ref : item.working_paper_ref,
@@ -214,7 +214,7 @@ export const reviewWorkingItem = async (req: AuthenticatedRequest, res: Response
     // Determine working item status after review
     let nextStatus = item.status;
     if (decision === 'Approved') {
-      nextStatus = 'Pending'; // Remains in completed/pending signoff state
+      nextStatus = 'Pending'; // Shown as "Reviewed"
     } else if (decision === 'Returned' || decision === 'Requires Clarification') {
       nextStatus = 'In Progress'; // Returned back to performer
     }

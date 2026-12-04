@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { MANAGEMENT_ROLES, hasRole } from '@shared/types';
+import { MANAGEMENT_ROLES, hasRole, canRemove } from '@shared/types';
 import { openProtectedFile } from '../utils/links';
 import {
   Building2,
@@ -101,8 +101,8 @@ export const GST_STATES: { code: string; name: string }[] = [
 const stateByCode = (code: string) => GST_STATES.find((s) => s.code === code);
 const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
 
-type GstRow = { state_code: string; state: string; gstin: string; address: string };
-type ContactRow = { name: string; mobile: string; email: string; address: string; is_primary: boolean };
+type GstRow = { state_code: string; state: string; gstin: string; address: string; saved?: boolean };
+type ContactRow = { name: string; mobile: string; email: string; address: string; is_primary: boolean; saved?: boolean };
 type DocRow = { key: number; document_type: 'AOA' | 'MOA' | 'Others'; other_specify: string; files: File[] };
 
 const emptyContact = (primary = false): ContactRow => ({ name: '', mobile: '', email: '', address: '', is_primary: primary });
@@ -125,6 +125,7 @@ export const Clients: React.FC = () => {
   const { user: currentUser } = useAuth();
   const queryClient = useQueryClient();
   const canManageClients = hasRole(currentUser?.role, MANAGEMENT_ROLES);
+  const isPartner = canRemove(currentUser?.role); // removing saved data is partner-only
 
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -194,6 +195,7 @@ export const Clients: React.FC = () => {
         state: g.state || stateByCode(g.state_code)?.name || '',
         gstin: g.gstin || '',
         address: g.address || '',
+        saved: true,
       }))
     );
     const pocs = (c.points_of_contact || []).map((p: any) => ({
@@ -202,6 +204,7 @@ export const Clients: React.FC = () => {
       email: p.email || '',
       address: p.address || '',
       is_primary: !!p.is_primary,
+      saved: true,
     }));
     if (pocs.length === 0 && c.contact_person) {
       pocs.push({ name: c.contact_person, mobile: c.phone || '', email: c.email || '', address: '', is_primary: true });
@@ -679,14 +682,14 @@ export const Clients: React.FC = () => {
                               />
                             </td>
                             <td className="px-2 py-2 text-center">
-                              <button
+                              {(isPartner || !g.saved) && <button
                                 type="button"
                                 onClick={() => setGstRows((prev) => prev.filter((_, i) => i !== idx))}
                                 className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                                 title="Remove state"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              </button>}
                             </td>
                           </tr>
                         ))}
@@ -723,7 +726,7 @@ export const Clients: React.FC = () => {
                           <span>{c.is_primary ? 'Primary Contact' : 'Set as Primary'}</span>
                           {c.is_primary && <BadgeCheck className="w-3.5 h-3.5 text-blue-600" />}
                         </label>
-                        {contacts.length > 1 && (
+                        {contacts.length > 1 && (isPartner || !c.saved) && (
                           <button
                             type="button"
                             onClick={() => removeContact(idx)}
@@ -802,14 +805,14 @@ export const Clients: React.FC = () => {
                             {d.file_name}
                           </button>
                         </div>
-                        <button
+                        {isPartner && <button
                           type="button"
                           onClick={() => deleteExistingDoc(d.document_id)}
                           className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                           title="Delete document"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
                       </div>
                     ))}
                   </div>

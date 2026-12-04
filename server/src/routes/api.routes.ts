@@ -39,8 +39,12 @@ import {
   updateSubItem,
   deleteSubItem,
   uploadSubItemAttachment,
+  requestSubItemUploadToken,
+  registerSubItemAttachment,
   getSubItemAttachmentFile,
   deleteSubItemAttachment,
+  reorderSubItems,
+  bulkSetSubItemStatus,
 } from '../controllers/sub-checklist.controller';
 import {
   uploadAttachment,
@@ -65,6 +69,7 @@ import {
   PARTNER_ROLES,
   STAFF_MANAGER_ROLES,
   AUDIT_TRAIL_ROLES,
+  REMOVE_ROLES,
 } from '../../../shared/types';
 
 const router = Router();
@@ -104,7 +109,7 @@ router.post(
   uploadClientDocuments
 );
 router.get('/client-documents/:docId/download', authenticateToken, downloadClientDocument);
-router.delete('/client-documents/:docId', authenticateToken, requireRole(ALL_ROLES), deleteClientDocument);
+router.delete('/client-documents/:docId', authenticateToken, requireRole(REMOVE_ROLES), deleteClientDocument);
 
 // --- Audit Types & master checklists ---
 router.get('/audit-types', authenticateToken, listAuditTypes);
@@ -126,17 +131,21 @@ router.post('/working-items/:id/review', authenticateToken, requireRole(REVIEWER
 
 // --- Sub checklists ---
 router.post('/working-items/:id/sub-items', authenticateToken, requireRole(ALL_ROLES), addSubItem);
+router.put('/working-items/:id/sub-items/order', authenticateToken, requireRole(ALL_ROLES), reorderSubItems);
+router.put('/working-items/:id/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetSubItemStatus);
 router.put('/sub-items/:subId', authenticateToken, requireRole(ALL_ROLES), updateSubItem);
-router.delete('/sub-items/:subId', authenticateToken, requireRole(ALL_ROLES), deleteSubItem);
+router.delete('/sub-items/:subId', authenticateToken, requireRole(REMOVE_ROLES), deleteSubItem);
 router.post('/sub-items/:subId/attachments', authenticateToken, requireRole(ALL_ROLES), upload.single('file'), uploadSubItemAttachment);
+router.post('/sub-items/:subId/attachments/token', authenticateToken, requireRole(ALL_ROLES), requestSubItemUploadToken);
+router.post('/sub-items/:subId/attachments/register', authenticateToken, requireRole(ALL_ROLES), registerSubItemAttachment);
 router.get('/sub-items/attachments/:id/file', authenticateToken, requireRole(ALL_ROLES), getSubItemAttachmentFile);
-router.delete('/sub-items/attachments/:id', authenticateToken, requireRole(ALL_ROLES), deleteSubItemAttachment);
+router.delete('/sub-items/attachments/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteSubItemAttachment);
 
 // --- Evidence & Attachments (checklist evidence) ---
 router.post('/attachments/upload', authenticateToken, upload.single('file'), uploadAttachment);
 router.post('/attachments/upload-multiple', authenticateToken, upload.array('files', 15), uploadMultipleAttachments);
 router.get('/attachments/:id/download', downloadAttachment);
-router.delete('/attachments/:id', authenticateToken, deleteAttachment);
+router.delete('/attachments/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteAttachment);
 router.get('/attachments', authenticateToken, listAllEvidence);
 
 // --- Additional Governance Activities (Sheet 2) ---
@@ -181,7 +190,7 @@ router.put('/staff/:id', authenticateToken, requireRole(STAFF_MANAGER_ROLES), st
 router.post(
   '/staff/:id/decision',
   authenticateToken,
-  requireRole(['Super Admin', 'Admin']),
+  requireRole(['Super Admin', 'Admin', 'Partner', 'Quality Partner']),
   staffUploadFields,
   decideStaffApproval
 );

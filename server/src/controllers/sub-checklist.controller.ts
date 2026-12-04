@@ -1,8 +1,24 @@
 import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { STRICT_STATUSES, WorkingItemStatus, REVIEWER_ROLES, MANAGEMENT_ROLES, hasRole } from '../../../shared/types';
+import {
+  STRICT_STATUSES,
+  WorkingItemStatus,
+  REVIEWER_ROLES,
+  REVIEWED_STATUS,
+  MODIFIED_SINCE_REVIEWED,
+  DRAFT_STATUS,
+  hasRole,
+  canRemove,
+  isDoneStatus,
+  statusDisplay,
+} from '../../../shared/types';
+import { Readable } from 'stream';
+import { head as blobHead, get as blobGet } from '@vercel/blob';
+import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
+
+const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
 /**
  * Splits a master checklist procedure into a heading and its numbered points.
@@ -123,17 +139,34 @@ const recomputeParentStatus = async (workingId: number): Promise<void> => {
   if (subs.length === 0) return;
 
   let status: WorkingItemStatus = 'Not Started';
-  const isDone = (st: string) => st === 'Pending' || st === 'Completed';
-  if (subs.every((s) => s.status === 'Completed')) status = 'Completed';
-  else if (subs.every((s) => isDone(s.status))) status = 'Pending';
+  if (subs.every((s) => s.status === REVIEWED_STATUS)) status = REVIEWED_STATUS;
+  else if (subs.every((s) => isDoneStatus(s.status)))
+    status = subs.some((s) => s.status === MODIFIED_SINCE_REVIEWED) ? MODIFIED_SINCE_REVIEWED : 'Completed';
   else if (subs.every((s) => s.status === 'Not Started')) status = 'Not Started';
-  else if (subs.some((s) => s.status === 'In Progress' || isDone(s.status))) status = 'In Progress';
+  else if (subs.some((s) => s.status === 'In Progress' || isDoneStatus(s.status))) status = 'In Progress';
   else status = 'Started';
 
   await prisma.workingItem.update({
     where: { working_id: workingId },
-    data: { status, ...(status === 'Pending' || status === 'Completed' ? { submitted_at: new Date() } : {}) },
+    data: { status, ...(isDoneStatus(status) ? { submitted_at: new Date() } : {}) },
   });
+};
+
+/** A point that was already reviewed and is changed again needs a fresh review. */
+const flagIfReviewed = async (subId: number): Promise<void> => {
+  const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId }, select: { status: true, working_id: true } });
+  if (sub?.status === REVIEWED_STATUS) {
+    await prisma.subChecklistItem.update({ where: { sub_id: subId }, data: { status: MODIFIED_SINCE_REVIEWED } });
+    await recomputeParentStatus(sub.working_id);
+  }
+};
+
+const cleanAssertion = (v: unknown): string | null => {
+  const parts = String(v ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return parts.length ? Array.from(new Set(parts)).join(', ').slice(0, 500) : null;
 };
 
 const logActivity = async (req: AuthenticatedRequest, action: string, entityId: number, details: string) => {
@@ -168,6 +201,9 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
           include: {
             client: { select: { client_id: true, client_name: true } },
             audit_type: { select: { audit_type_id: true, audit_name: true } },
+            team_members: {
+              select: { assigned_role: true, user: { select: { user_id: true, name: true, role: true } } },
+            },
           },
         },
         performer: { select: { user_id: true, name: true, role: true } },
@@ -188,13 +224,13 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
   }
 };
 
-// POST /working-items/:id/sub-items  { description }
+// POST /working-items/:id/sub-items  { description, assertion? }
 export const addSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const workingId = parseInt(req.params.id, 10);
     const description = String(req.body.description || '').trim();
     if (!description) {
-      res.status(400).json({ error: 'Sub checklist text is required.' });
+      res.status(400).json({ error: 'Audit procedure text is required.' });
       return;
     }
 
@@ -215,6 +251,7 @@ export const addSubItem = async (req: AuthenticatedRequest, res: Response): Prom
         working_id: workingId,
         sno: (max._max.sno || 0) + 1,
         description,
+        assertion: cleanAssertion(req.body.assertion),
         is_default: false,
         status: 'Not Started',
         created_by: req.user?.user_id || null,
@@ -231,6 +268,9 @@ export const addSubItem = async (req: AuthenticatedRequest, res: Response): Prom
   }
 };
 
+// Fields whose change on a reviewed point means it has to be reviewed again
+const CONTENT_FIELDS = ['description', 'assertion', 'working_paper_ref', 'observations_remarks'];
+
 // PUT /sub-items/:subId
 export const updateSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
@@ -241,32 +281,43 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
       return;
     }
 
-    const { description, status, working_paper_ref, observations_remarks, query_comment } = req.body;
+    const { description, status, working_paper_ref, observations_remarks, query_comment, assertion } = req.body;
     const data: any = {};
 
     if (description !== undefined) {
-      if (existing.is_default) {
-        res.status(403).json({ error: 'Points from the master checklist cannot be modified.' });
+      // Predefined (master checklist) points: only partners may edit them
+      if (existing.is_default && !canRemove(req.user?.role)) {
+        res.status(403).json({ error: 'Only a Partner can edit predefined checklist points.' });
         return;
       }
       const d = String(description).trim();
       if (!d) {
-        res.status(400).json({ error: 'Sub checklist text cannot be empty.' });
+        res.status(400).json({ error: 'Audit procedure text cannot be empty.' });
         return;
       }
-      data.description = d;
+      if (d !== existing.description) data.description = d;
     }
+
+    if (assertion !== undefined) data.assertion = cleanAssertion(assertion);
+    if (working_paper_ref !== undefined) data.working_paper_ref = String(working_paper_ref);
+    if (observations_remarks !== undefined) data.observations_remarks = String(observations_remarks);
 
     if (status !== undefined) {
       if (!STRICT_STATUSES.includes(status as WorkingItemStatus)) {
-        res.status(400).json({ error: `Status must be one of: ${STRICT_STATUSES.join(', ')}` });
+        res.status(400).json({ error: `Status must be one of: ${STRICT_STATUSES.map(statusDisplay).join(', ')}` });
+        return;
+      }
+      if (status === MODIFIED_SINCE_REVIEWED) {
+        res.status(400).json({ error: '"Modified Since Reviewed" is set automatically when a reviewed point is changed.' });
+        return;
+      }
+      if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
+        res.status(403).json({ error: 'Only reviewers (Senior and above) can mark a point as Reviewed.' });
         return;
       }
       data.status = status;
+      if (status === REVIEWED_STATUS) data.reviewed_at = new Date();
     }
-
-    if (working_paper_ref !== undefined) data.working_paper_ref = String(working_paper_ref);
-    if (observations_remarks !== undefined) data.observations_remarks = String(observations_remarks);
 
     if (query_comment !== undefined) {
       if (!hasRole(req.user?.role, REVIEWER_ROLES)) {
@@ -278,6 +329,18 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
       data.query_at = new Date();
     }
 
+    // Changing the work on a reviewed point flags it for re-review
+    const contentChanged = CONTENT_FIELDS.some((f) => data[f] !== undefined && data[f] !== (existing as any)[f]);
+    if (contentChanged && data.status === undefined && existing.status === REVIEWED_STATUS) {
+      data.status = MODIFIED_SINCE_REVIEWED;
+    }
+
+    if (Object.keys(data).length === 0) {
+      const same = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId }, include: subItemInclude });
+      res.json({ success: true, data: same });
+      return;
+    }
+
     const updated = await prisma.subChecklistItem.update({
       where: { sub_id: subId },
       data,
@@ -286,13 +349,13 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
 
     if (data.status !== undefined) await recomputeParentStatus(existing.working_id);
 
-    const changed = Object.keys(data).filter((k) => !['query_by', 'query_at'].includes(k));
+    const changed = Object.keys(data).filter((k) => !['query_by', 'query_at', 'reviewed_at'].includes(k));
     await logActivity(
       req,
       data.query_comment !== undefined ? 'QUERY_SHEET_COMMENT' : 'UPDATE_SUB_CHECKLIST',
       subId,
       `Updated sub checklist #${existing.sno} of checklist ${existing.working_id}: ${changed.join(', ')}${
-        data.status ? ` (status → ${data.status})` : ''
+        data.status ? ` (status → ${statusDisplay(data.status)})` : ''
       }.`
     );
 
@@ -302,7 +365,82 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
   }
 };
 
-// DELETE /sub-items/:subId (only user-added points)
+// PUT /working-items/:id/sub-items/order  { order: [sub_id, ...] }  (drag & drop re-ordering)
+export const reorderSubItems = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const workingId = parseInt(req.params.id, 10);
+    const order: number[] = Array.isArray(req.body.order) ? req.body.order.map((n: any) => parseInt(n, 10)) : [];
+    const current = await prisma.subChecklistItem.findMany({
+      where: { working_id: workingId },
+      select: { sub_id: true, sno: true },
+    });
+    const ids = new Set(current.map((c) => c.sub_id));
+    if (order.length !== current.length || new Set(order).size !== order.length || !order.every((id) => ids.has(id))) {
+      res.status(400).json({ error: 'The new order must list every point of this checklist exactly once.' });
+      return;
+    }
+
+    const snoById = new Map(current.map((c) => [c.sub_id, c.sno]));
+    await prisma.$transaction(
+      order
+        .map((id, idx) => ({ id, sno: idx + 1 }))
+        .filter(({ id, sno }) => snoById.get(id) !== sno)
+        .map(({ id, sno }) => prisma.subChecklistItem.update({ where: { sub_id: id }, data: { sno } }))
+    );
+
+    await logActivity(req, 'REORDER_SUB_CHECKLIST', workingId, `Re-ordered the sub checklist of checklist ${workingId}.`);
+    const items = await prisma.subChecklistItem.findMany({
+      where: { working_id: workingId },
+      orderBy: { sno: 'asc' },
+      include: subItemInclude,
+    });
+    res.json({ success: true, data: items });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// PUT /working-items/:id/sub-items/status  { status }  (page-level Save as Draft / Completed / Reviewed)
+export const bulkSetSubItemStatus = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const workingId = parseInt(req.params.id, 10);
+    const status = String(req.body.status || '');
+    // Each action only moves points forward; it never undoes finished or reviewed work
+    const fromByAction: Record<string, string[]> = {
+      [DRAFT_STATUS]: ['Not Started', 'Started'],
+      Completed: ['Not Started', 'Started', 'In Progress'],
+      [REVIEWED_STATUS]: ['Completed', MODIFIED_SINCE_REVIEWED],
+    };
+    const from = fromByAction[status];
+    if (!from) {
+      res.status(400).json({ error: 'Choose Save as Draft, Completed or Reviewed.' });
+      return;
+    }
+    if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
+      res.status(403).json({ error: 'Only reviewers (Senior and above) can mark points as Reviewed.' });
+      return;
+    }
+
+    await ensureSubItems(workingId);
+    const result = await prisma.subChecklistItem.updateMany({
+      where: { working_id: workingId, status: { in: from } },
+      data: { status, ...(status === REVIEWED_STATUS ? { reviewed_at: new Date() } : {}) },
+    });
+    const total = await prisma.subChecklistItem.count({ where: { working_id: workingId } });
+    await recomputeParentStatus(workingId);
+    await logActivity(
+      req,
+      'BULK_SUB_CHECKLIST_STATUS',
+      workingId,
+      `Marked ${result.count} of ${total} points of checklist ${workingId} as ${statusDisplay(status)}.`
+    );
+    res.json({ success: true, updated: result.count, total });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// DELETE /sub-items/:subId  (partners only)
 export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);
@@ -311,8 +449,8 @@ export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): P
       res.status(404).json({ error: 'Sub checklist not found.' });
       return;
     }
-    if (existing.is_default) {
-      res.status(403).json({ error: 'Points from the master checklist cannot be removed.' });
+    if (!canRemove(req.user?.role)) {
+      res.status(403).json({ error: 'Only a Partner can remove sub checklist points.' });
       return;
     }
 
@@ -340,13 +478,46 @@ export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): P
 };
 
 // ---------------------------------------------------------------------------
-// Working paper attachments on a sub checklist point (stored in Blob storage)
+// Working paper attachments on a sub checklist point (stored in Blob storage).
+// Any file type is accepted. Small files go through the API; on Vercel larger files are sent
+// by the browser straight to Blob storage with a short-lived upload token, because a Vercel
+// function only accepts request bodies up to ~4.5 MB.
 // ---------------------------------------------------------------------------
 
-/** Vercel functions accept request bodies up to ~4.5 MB, so one file per request, max 4 MB. */
-export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_SERVER_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
 
-// POST /sub-items/:subId/attachments  (multipart, field "file")
+const safeName = (name: string) =>
+  (name || 'file').replace(/[\\/]/g, '_').replace(/[^\w.\- ()]+/g, '_').slice(-120) || 'file';
+
+const saveAttachmentRecord = async (
+  req: AuthenticatedRequest,
+  sub: { sub_id: number; sno: number; working_id: number },
+  file: { name: string; key: string; size: number | null; mime: string | null }
+) => {
+  const created = await prisma.attachment.create({
+    data: {
+      working_id: sub.working_id,
+      sub_id: sub.sub_id,
+      uploaded_by: req.user!.user_id,
+      file_name: file.name,
+      file_url: `/api/sub-items/attachments/PENDING/file`,
+      storage_key: file.key,
+      file_size: file.size,
+      mime_type: file.mime,
+    },
+  });
+  const attachment = await prisma.attachment.update({
+    where: { attachment_id: created.attachment_id },
+    data: { file_url: `/api/sub-items/attachments/${created.attachment_id}/file` },
+    select: attachmentSelect,
+  });
+  await flagIfReviewed(sub.sub_id);
+  await logActivity(req, 'UPLOAD_ATTACHMENT', sub.sub_id, `Attached "${file.name}" to sub checklist #${sub.sno} of checklist ${sub.working_id}.`);
+  return attachment;
+};
+
+// POST /sub-items/:subId/attachments  (multipart, field "file"; up to 4 MB)
 export const uploadSubItemAttachment = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);
@@ -355,8 +526,8 @@ export const uploadSubItemAttachment = async (req: AuthenticatedRequest, res: Re
       res.status(400).json({ error: 'No file received.' });
       return;
     }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      res.status(413).json({ error: 'File is larger than 4 MB.' });
+    if (IS_VERCEL_RUNTIME && file.size > MAX_SERVER_UPLOAD_BYTES) {
+      res.status(413).json({ error: 'Files over 4 MB must be uploaded directly to storage.' });
       return;
     }
     const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId } });
@@ -366,32 +537,87 @@ export const uploadSubItemAttachment = async (req: AuthenticatedRequest, res: Re
     }
 
     const storageKey = await persistUploadedFile(file);
-    const created = await prisma.attachment.create({
-      data: {
-        working_id: sub.working_id,
-        sub_id: subId,
-        uploaded_by: req.user!.user_id,
-        file_name: file.originalname,
-        file_url: `/api/sub-items/attachments/PENDING/file`,
-        storage_key: storageKey,
-        file_size: file.size,
-        mime_type: file.mimetype || null,
-      },
+    const attachment = await saveAttachmentRecord(req, sub, {
+      name: file.originalname,
+      key: storageKey,
+      size: file.size,
+      mime: file.mimetype || null,
     });
-    const attachment = await prisma.attachment.update({
-      where: { attachment_id: created.attachment_id },
-      data: { file_url: `/api/sub-items/attachments/${created.attachment_id}/file` },
-      select: attachmentSelect,
-    });
-
-    await logActivity(req, 'UPLOAD_ATTACHMENT', subId, `Attached "${file.originalname}" to sub checklist #${sub.sno} of checklist ${sub.working_id}.`);
     res.status(201).json({ success: true, data: attachment });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 };
 
-// GET /sub-items/attachments/:id/file[?download=1]  (signed-in users only)
+// POST /sub-items/:subId/attachments/token  { file_name, size }
+//   -> { mode: 'direct', token, pathname } on Vercel, { mode: 'server' } elsewhere
+export const requestSubItemUploadToken = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const subId = parseInt(req.params.subId, 10);
+    const size = Number(req.body.size) || 0;
+    if (size > MAX_ATTACHMENT_BYTES) {
+      res.status(413).json({ error: 'Files can be up to 500 MB each.' });
+      return;
+    }
+    const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId }, select: { sub_id: true } });
+    if (!sub) {
+      res.status(404).json({ error: 'Sub checklist not found.' });
+      return;
+    }
+    if (!IS_VERCEL_RUNTIME) {
+      res.json({ success: true, mode: 'server' });
+      return;
+    }
+    const pathname = `sub-items/${subId}/${Date.now()}-${Math.round(Math.random() * 1e9)}-${safeName(String(req.body.file_name || 'file'))}`;
+    const token = await generateClientTokenFromReadWriteToken({
+      pathname,
+      maximumSizeInBytes: MAX_ATTACHMENT_BYTES,
+      validUntil: Date.now() + 60 * 60 * 1000,
+      addRandomSuffix: false,
+    });
+    res.json({ success: true, mode: 'direct', token, pathname });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// POST /sub-items/:subId/attachments/register  { pathname, file_name, mime_type }  (after a direct upload)
+export const registerSubItemAttachment = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const subId = parseInt(req.params.subId, 10);
+    const pathname = String(req.body.pathname || '');
+    if (!pathname.startsWith(`sub-items/${subId}/`) || pathname.includes('..')) {
+      res.status(400).json({ error: 'Invalid upload reference.' });
+      return;
+    }
+    const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId } });
+    if (!sub) {
+      res.status(404).json({ error: 'Sub checklist not found.' });
+      return;
+    }
+    const already = await prisma.attachment.findFirst({ where: { storage_key: pathname }, select: attachmentSelect });
+    if (already) {
+      res.json({ success: true, data: already });
+      return;
+    }
+    const blob = await blobHead(pathname).catch(() => null);
+    if (!blob) {
+      res.status(400).json({ error: 'The uploaded file was not found in storage.' });
+      return;
+    }
+    const attachment = await saveAttachmentRecord(req, sub, {
+      name: String(req.body.file_name || pathname.split('/').pop() || 'file').slice(0, 255),
+      key: pathname,
+      size: blob.size,
+      mime: String(req.body.mime_type || blob.contentType || '') || null,
+    });
+    res.status(201).json({ success: true, data: attachment });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// GET /sub-items/attachments/:id/file[?download=1]  (signed-in users only; streamed so large files work)
 export const getSubItemAttachmentFile = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -400,21 +626,34 @@ export const getSubItemAttachmentFile = async (req: AuthenticatedRequest, res: R
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
+    const disposition = req.query.download ? 'attachment' : 'inline';
+    res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(att.file_name)}`);
+
+    if (IS_VERCEL_RUNTIME) {
+      const result = await blobGet(att.storage_key, { access: 'private' });
+      if (!result || !result.stream) {
+        res.status(404).json({ error: 'File is missing from storage.' });
+        return;
+      }
+      res.setHeader('Content-Type', att.mime_type || result.blob?.contentType || 'application/octet-stream');
+      if (result.blob?.size) res.setHeader('Content-Length', String(result.blob.size));
+      Readable.fromWeb(result.stream as any).pipe(res);
+      return;
+    }
+
     const data = await readUploadedFile(att.storage_key);
     if (!data) {
       res.status(404).json({ error: 'File is missing from storage.' });
       return;
     }
-    const disposition = req.query.download ? 'attachment' : 'inline';
-    res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(att.file_name)}`);
     res.setHeader('Content-Type', att.mime_type || data.mimeType || 'application/octet-stream');
     res.send(data.buffer);
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    if (!res.headersSent) res.status(500).json({ error: error.message });
   }
 };
 
-// DELETE /sub-items/attachments/:id  (uploader, or management roles)
+// DELETE /sub-items/attachments/:id  (partners only)
 export const deleteSubItemAttachment = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -423,12 +662,13 @@ export const deleteSubItemAttachment = async (req: AuthenticatedRequest, res: Re
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    if (att.uploaded_by !== req.user?.user_id && !hasRole(req.user?.role, MANAGEMENT_ROLES)) {
-      res.status(403).json({ error: 'Only the person who attached this file or a manager can remove it.' });
+    if (!canRemove(req.user?.role)) {
+      res.status(403).json({ error: 'Only a Partner can remove attachments.' });
       return;
     }
     await prisma.attachment.delete({ where: { attachment_id: id } });
     await removeUploadedFile(att.storage_key).catch(() => undefined);
+    await flagIfReviewed(att.sub_id);
     await logActivity(req, 'REMOVE_ATTACHMENT', att.sub_id, `Removed attachment "${att.file_name}" from sub checklist ${att.sub_id}.`);
     res.json({ success: true });
   } catch (error: any) {

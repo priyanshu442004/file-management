@@ -1,3 +1,5 @@
+import { statusDisplay } from '@shared/types';
+
 /**
  * Mirrors the server's parseProcedurePoints: a master procedure is a heading followed by
  * numbered points ((i), (ii), ...). The points become the locked rows of the sub checklist,
@@ -29,6 +31,8 @@ export const STATUS_STYLE: Record<string, { pill: string; dot: string }> = {
   'In Progress': { pill: 'bg-blue-100 text-blue-800 border-blue-300', dot: 'bg-blue-600' },
   Pending: { pill: 'bg-purple-100 text-purple-800 border-purple-300', dot: 'bg-purple-600' },
   Completed: { pill: 'bg-emerald-100 text-emerald-800 border-emerald-300', dot: 'bg-emerald-600' },
+  'Modified Since Reviewed': { pill: 'bg-orange-100 text-orange-800 border-orange-300', dot: 'bg-orange-500' },
 };
 
-export const statusLabel = (s: string) => (s === 'Pending' ? 'Pending Review' : s);
+/** Display name of a stored status: 'Pending' is shown as "Reviewed", 'In Progress' as "Save as Draft". */
+export const statusLabel = (s: string) => statusDisplay(s);

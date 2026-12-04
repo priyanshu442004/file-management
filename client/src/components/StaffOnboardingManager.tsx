@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { DESIGNATION_ROLES, ALL_ROLES, UserRole, getVisibleSubordinateRoles } from '@shared/types';
+import { DESIGNATION_ROLES, ALL_ROLES, UserRole, getVisibleSubordinateRoles, canRemove } from '@shared/types';
 import {
   UserPlus,
   Clock,
@@ -82,6 +82,7 @@ export const StaffOnboardingManager: React.FC = () => {
   const { user: currentUser } = useAuth();
   const queryClient = useQueryClient();
   const isAdminOrSuper = ['Super Admin', 'Admin'].includes(currentUser?.role || '');
+  const isPartner = canRemove(currentUser?.role); // only partners can terminate / remove
 
   const [showTerminated, setShowTerminated] = useState(false);
   const [search, setSearch] = useState('');
@@ -123,6 +124,9 @@ export const StaffOnboardingManager: React.FC = () => {
   const [branchName, setBranchName] = useState('');
 
   const [designation, setDesignation] = useState(DEFAULT_DESIGNATION);
+  // Login for the new staff member: Mail ID + default password (Login ID is generated)
+  const [loginMailId, setLoginMailId] = useState('');
+  const [defaultPassword, setDefaultPassword] = useState('');
   const [whomToReport, setWhomToReport] = useState<string[]>([]);
 
   // Document File Inputs
@@ -284,6 +288,8 @@ export const StaffOnboardingManager: React.FC = () => {
     setIfscCode('');
     setBranchName('');
     setDesignation(DEFAULT_DESIGNATION);
+    setLoginMailId('');
+    setDefaultPassword('');
     setWhomToReport([]);
     setProfilePicFile(null);
     setAadharDocFile(null);
@@ -384,6 +390,10 @@ export const StaffOnboardingManager: React.FC = () => {
       fd.append('official_mobile', officialMobile);
       fd.append('official_email', officialEmail);
       fd.append('admin_remarks', adminRemarks);
+      if (!editingStaff) {
+        fd.append('login_email', loginMailId.trim());
+        fd.append('login_password', defaultPassword);
+      }
 
       if (profilePicFile) fd.append('profile_pic', profilePicFile);
       if (aadharDocFile) fd.append('aadhar_doc', aadharDocFile);
@@ -597,6 +607,7 @@ export const StaffOnboardingManager: React.FC = () => {
               <tr>
                 <th className="px-4 py-3 w-10 text-center">#</th>
                 <th className="px-4 py-3">Staff Member</th>
+                <th className="px-4 py-3">Mail ID</th>
                 <th className="px-4 py-3">Designation</th>
                 <th className="px-4 py-3">Employee ID</th>
                 <th className="px-4 py-3">Status</th>
@@ -606,13 +617,13 @@ export const StaffOnboardingManager: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {isLoading || usersLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     Loading staff...
                   </td>
                 </tr>
               ) : visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     {showTerminated
                       ? 'No terminated staff.'
                       : search
@@ -642,9 +653,17 @@ export const StaffOnboardingManager: React.FC = () => {
                           )}
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 truncate">{row.name}</div>
-                            <div className="text-[11px] text-slate-500 truncate">{row.email || '—'}</div>
                           </div>
                         </div>
+                      </td>
+                      <td className="px-4 py-3 text-[11px] whitespace-nowrap">
+                        {row.email ? (
+                          <a href={`mailto:${row.email}`} className="text-blue-700 hover:underline">
+                            {row.email}
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold ${designationStyle(row.designation)}`}>
@@ -688,7 +707,7 @@ export const StaffOnboardingManager: React.FC = () => {
                               >
                                 <RotateCcw className="w-3 h-3" /> Reinstate
                               </button>
-                            ) : confirmTerminateId === u.user_id ? (
+                            ) : !isPartner ? null : confirmTerminateId === u.user_id ? (
                               <>
                                 <button
                                   type="button"
@@ -1056,6 +1075,43 @@ export const StaffOnboardingManager: React.FC = () => {
                 </div>
               </div>
 
+              {/* Login account (new staff only): Mail ID + default ID and password */}
+              {!editingStaff && (
+                <div className="space-y-3 p-3 rounded-xl bg-blue-50/60 border border-blue-200">
+                  <h4 className="font-bold text-blue-900 uppercase tracking-wider text-[11px]">Login Details (required)</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Mail ID *</label>
+                      <input
+                        required
+                        type="email"
+                        autoComplete="off"
+                        value={loginMailId}
+                        onChange={(e) => setLoginMailId(e.target.value)}
+                        placeholder="name@agasax.in"
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Default Password *</label>
+                      <input
+                        required
+                        type="password"
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={defaultPassword}
+                        onChange={(e) => setDefaultPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-blue-800">
+                    A default Login ID (AS-###) is generated. The staff member signs in with the Mail ID or Login ID and this password.
+                  </p>
+                </div>
+              )}
+
               {/* 5. Designation, Nature & Whom to Report */}
               <div className="space-y-3">
                 <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1">
@@ -1267,6 +1323,7 @@ export const StaffOnboardingManager: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
                 <div className="flex items-center space-x-2">
+                  {isPartner && (
                   <button
                     type="button"
                     disabled={decisionMutation.isPending}
@@ -1281,6 +1338,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Reject / Terminate</span>
                   </button>
+                  )}
                   <button
                     type="button"
                     disabled={decisionMutation.isPending}

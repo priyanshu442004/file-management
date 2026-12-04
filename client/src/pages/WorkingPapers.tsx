@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
-import { AuditEngagementDTO } from '@shared/types';
+import { AuditEngagementDTO, canRemove } from '@shared/types';
+import { useAuth } from '../context/AuthContext';
 import { checklistPath, formatBytes, openProtectedFile } from '../utils/links';
 import {
   Search,
@@ -28,6 +29,8 @@ const iconFor = (name: string) => {
 };
 
 export const WorkingPapers: React.FC = () => {
+  const { user } = useAuth();
+  const isPartner = canRemove(user?.role); // removing documents is partner-only
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
   const [selectedEngagementId, setSelectedEngagementId] = useState<number | null>(null);
@@ -295,7 +298,7 @@ export const WorkingPapers: React.FC = () => {
                           >
                             <ExternalLink className="w-3 h-3" /> Open
                           </button>
-                          {confirmDelete === d.key ? (
+                          {!isPartner ? null : confirmDelete === d.key ? (
                             <>
                               <button
                                 type="button"
