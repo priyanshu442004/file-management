@@ -8,6 +8,7 @@ import apiRoutes from './routes/api.routes';
 import { errorHandler } from './middleware/errorHandler';
 import { ensureSchema } from './lib/schema-guard';
 import { UPLOAD_DIR, IS_SERVERLESS, readUploadedFile } from './middleware/upload';
+import { SPACES_ENABLED } from './lib/storage';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -43,7 +44,7 @@ app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
 // Static / Blob files for uploaded evidence & staff documents
 app.get('/uploads/:filename', async (req, res, next) => {
-  if (!IS_SERVERLESS) return next();
+  if (!IS_SERVERLESS && !SPACES_ENABLED) return next();
   try {
     const fileData = await readUploadedFile(req.params.filename);
     if (!fileData) {

@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   UsersRound,
   History,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -45,7 +46,7 @@ export const useWorkspaceSettings = () =>
   });
 
 export const Sidebar: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { data: workspace } = useWorkspaceSettings();
 
   const items = NAV_ITEMS.filter((item) => !!user?.role && item.allowedRoles.includes(user.role as UserRole));
@@ -94,6 +95,16 @@ export const Sidebar: React.FC = () => {
         </div>
       </nav>
 
+      <div className="p-3 border-t border-slate-800 shrink-0">
+        <button
+          type="button"
+          onClick={logout}
+          className="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-red-600/80 transition cursor-pointer"
+        >
+          <LogOut className="w-4 h-4 shrink-0" />
+          <span className="truncate">Sign Out</span>
+        </button>
+      </div>
     </aside>
   );
 };

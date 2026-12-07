@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Bold,
@@ -219,8 +220,12 @@ export const RichTextEditor: React.FC<{
   /** Excel-style ribbon (Font / Alignment / Number / Styles groups) instead of the compact toolbar */
   ribbon?: boolean;
   minHeight?: number;
-}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus, ribbon, minHeight }) => {
+  /** Right-click in the text opens the same formatting options as the toolbar, at the cursor */
+  contextMenu?: boolean;
+}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus, ribbon, minHeight, contextMenu }) => {
   const ref = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const sizeRef = useRef(3);
   const rangeRef = useRef<Range | null>(null);
   const [notice, setNotice] = useState('');
@@ -263,6 +268,38 @@ export const RichTextEditor: React.FC<{
     // initial content only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Close the right-click menu on outside click, Escape, scroll or resize; keep it on screen
+  useLayoutEffect(() => {
+    if (!menuAt) return;
+    const m = menuRef.current;
+    if (m) {
+      const r = m.getBoundingClientRect();
+      const x = Math.max(8, Math.min(menuAt.x, window.innerWidth - r.width - 8));
+      const y = menuAt.y + r.height + 8 > window.innerHeight ? Math.max(8, menuAt.y - r.height) : menuAt.y;
+      m.style.left = `${x}px`;
+      m.style.top = `${y}px`;
+    }
+    const close = () => setMenuAt(null);
+    const onDown = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close();
+      }
+    };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    ref.current?.addEventListener('scroll', close);
+    const el = ref.current;
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      el?.removeEventListener('scroll', close);
+    };
+  }, [menuAt]);
 
   const emit = () => ref.current && onChange(ref.current.innerHTML);
   const exec = (cmd: string, value?: string) => {
@@ -457,8 +494,8 @@ export const RichTextEditor: React.FC<{
     </>
   );
 
-  const ribbonToolbar = (
-    <div className="flex flex-wrap items-stretch gap-y-2 px-1.5 pt-1.5 pb-1 border-b border-slate-200 bg-gradient-to-b from-white to-slate-50 rounded-t-xl">
+  const ribbonGroups = (
+    <>
       <Group label="Font">
         <Row>
         <select
@@ -647,7 +684,10 @@ export const RichTextEditor: React.FC<{
         </Row>
       </Group>
       {notice && <div className="w-full text-[10px] font-semibold text-amber-700 px-1">{notice}</div>}
-    </div>
+    </>
+  );
+  const ribbonToolbar = (
+    <div className="flex flex-wrap items-stretch gap-y-2 px-1.5 pt-1.5 pb-1 border-b border-slate-200 bg-gradient-to-b from-white to-slate-50 rounded-t-xl">{ribbonGroups}</div>
   );
 
   return (
@@ -674,6 +714,15 @@ export const RichTextEditor: React.FC<{
           saveRange();
           emit();
         }}
+        onContextMenu={
+          contextMenu
+            ? (e) => {
+                e.preventDefault();
+                saveRange();
+                setMenuAt({ x: e.clientX, y: e.clientY });
+              }
+            : undefined
+        }
         onPaste={(e) => {
           // Keep pasted formatting, but only the safe subset
           const html = e.clipboardData.getData('text/html');
@@ -690,8 +739,22 @@ export const RichTextEditor: React.FC<{
           }
         }}
         style={minHeight ? { minHeight } : undefined}
-        className="rich-text rich-editor min-h-[160px] max-h-[50vh] overflow-y-auto p-3 text-sm leading-relaxed focus:outline-none"
+        className="rich-text rich-editor min-h-[160px] max-h-[60vh] overflow-y-auto p-3 text-sm leading-relaxed focus:outline-none"
       />
+      {menuAt &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="Formatting"
+            style={{ left: menuAt.x, top: menuAt.y }}
+            onContextMenu={(e) => e.preventDefault()}
+            className="fixed z-[120] max-w-[calc(100vw-16px)] flex flex-wrap items-stretch gap-y-2 px-1.5 pt-1.5 pb-1 bg-gradient-to-b from-white to-slate-50 border border-slate-200 rounded-xl shadow-2xl"
+          >
+            {ribbon ? ribbonGroups : <div className="flex flex-wrap items-center gap-0.5">{compactToolbar}</div>}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

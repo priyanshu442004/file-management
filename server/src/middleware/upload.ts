@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { getStore } from '@netlify/blobs';
 import { put as vercelPut, get as vercelGet, del as vercelDel } from '@vercel/blob';
+import { SPACES_ENABLED, putObject, getObject, deleteObject, streamToBuffer } from '../lib/storage';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 
@@ -25,7 +26,8 @@ const buildStorageKey = (originalname: string): string => {
   return `${basename}-${uniqueSuffix}${ext}`;
 };
 
-const storage = IS_SERVERLESS
+// Files go to object storage (DigitalOcean Spaces / Blob) from memory; only local dev writes to disk
+const storage = IS_SERVERLESS || SPACES_ENABLED
   ? multer.memoryStorage()
   : multer.diskStorage({
       destination: (_req, _file, cb) => {
@@ -50,6 +52,11 @@ const BLOB_STORE_NAME = 'auditflow-uploads';
  * or returns the already-saved disk storage key in local mode.
  */
 export async function persistUploadedFile(file: Express.Multer.File): Promise<string> {
+  if (SPACES_ENABLED) {
+    const key = buildStorageKey(file.originalname);
+    await putObject(key, file.buffer, file.mimetype);
+    return key;
+  }
   if (!IS_SERVERLESS) {
     return file.filename;
   }
@@ -84,6 +91,11 @@ export async function persistUploadedFile(file: Express.Multer.File): Promise<st
 export async function readUploadedFile(
   storageKey: string
 ): Promise<{ buffer: Buffer; mimeType?: string } | null> {
+  if (SPACES_ENABLED) {
+    const obj = await getObject(storageKey);
+    if (!obj) return null;
+    return { buffer: await streamToBuffer(obj.stream), mimeType: obj.contentType };
+  }
   if (!IS_SERVERLESS) {
     const filePath = path.join(UPLOAD_DIR, storageKey);
     if (!fs.existsSync(filePath)) return null;
@@ -110,6 +122,10 @@ export async function readUploadedFile(
  * Deletes an uploaded file from Netlify Blobs (serverless) or local disk.
  */
 export async function removeUploadedFile(storageKey: string): Promise<void> {
+  if (SPACES_ENABLED) {
+    await deleteObject(storageKey);
+    return;
+  }
   if (!IS_SERVERLESS) {
     const filePath = path.join(UPLOAD_DIR, storageKey);
     if (fs.existsSync(filePath)) {

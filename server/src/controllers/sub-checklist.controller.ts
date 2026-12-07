@@ -17,6 +17,7 @@ import { Readable } from 'stream';
 import { head as blobHead, get as blobGet } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
+import { SPACES_ENABLED, presignUpload, headObject, getObject } from '../lib/storage';
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
@@ -569,7 +570,8 @@ export const uploadSubItemAttachment = async (req: AuthenticatedRequest, res: Re
 };
 
 // POST /sub-items/:subId/attachments/token  { file_name, size }
-//   -> { mode: 'direct', token, pathname } on Vercel, { mode: 'server' } elsewhere
+//   -> { mode: 'spaces', url, pathname } with DigitalOcean Spaces (browser PUTs to the presigned url),
+//      { mode: 'direct', token, pathname } on Vercel Blob, { mode: 'server' } elsewhere
 export const requestSubItemUploadToken = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);
@@ -583,11 +585,17 @@ export const requestSubItemUploadToken = async (req: AuthenticatedRequest, res: 
       res.status(404).json({ error: 'Sub checklist not found.' });
       return;
     }
-    if (!IS_VERCEL_RUNTIME) {
+    if (!SPACES_ENABLED && !IS_VERCEL_RUNTIME) {
       res.json({ success: true, mode: 'server' });
       return;
     }
     const pathname = `sub-items/${subId}/${Date.now()}-${Math.round(Math.random() * 1e9)}-${safeName(String(req.body.file_name || 'file'))}`;
+    if (SPACES_ENABLED) {
+      const contentType = String(req.body.mime_type || '') || 'application/octet-stream';
+      const url = await presignUpload(pathname, contentType);
+      res.json({ success: true, mode: 'spaces', url, pathname, contentType });
+      return;
+    }
     const token = await generateClientTokenFromReadWriteToken({
       pathname,
       maximumSizeInBytes: MAX_ATTACHMENT_BYTES,
@@ -619,7 +627,7 @@ export const registerSubItemAttachment = async (req: AuthenticatedRequest, res: 
       res.json({ success: true, data: already });
       return;
     }
-    const blob = await blobHead(pathname).catch(() => null);
+    const blob = SPACES_ENABLED ? await headObject(pathname) : await blobHead(pathname).catch(() => null);
     if (!blob) {
       res.status(400).json({ error: 'The uploaded file was not found in storage.' });
       return;
@@ -647,6 +655,19 @@ export const getSubItemAttachmentFile = async (req: AuthenticatedRequest, res: R
     }
     const disposition = req.query.download ? 'attachment' : 'inline';
     res.setHeader('Content-Disposition', `${disposition}; filename*=UTF-8''${encodeURIComponent(att.file_name)}`);
+
+    if (SPACES_ENABLED) {
+      const obj = await getObject(att.storage_key);
+      if (!obj) {
+        res.status(404).json({ error: 'File is missing from storage.' });
+        return;
+      }
+      res.setHeader('Content-Type', att.mime_type || obj.contentType || 'application/octet-stream');
+      if (obj.size) res.setHeader('Content-Length', String(obj.size));
+      obj.stream.on('error', () => res.destroy());
+      obj.stream.pipe(res);
+      return;
+    }
 
     if (IS_VERCEL_RUNTIME) {
       const result = await blobGet(att.storage_key, { access: 'private' });
