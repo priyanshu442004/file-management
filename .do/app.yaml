@@ -4,10 +4,12 @@ name: auditflow
 region: blr
 services:
   - name: web
-    github:
-      repo: priyanshu442004/file-management
+    # Public clone URL (DigitalOcean isn't linked to GitHub, so no auto-deploy on push:
+    # redeploy with `doctl apps create-deployment <app-id>`). Files live in Spaces sgp1
+    # because blr1 refused new buckets on this account.
+    git:
+      repo_clone_url: https://github.com/priyanshu442004/file-management.git
       branch: main
-      deploy_on_push: true
     environment_slug: node-js
     build_command: npm install --include=dev && npx prisma generate --schema=prisma/schema.prisma && npm run build
     run_command: npm start
@@ -27,9 +29,9 @@ services:
       - key: JWT_SECRET
         type: SECRET
       - key: SPACES_BUCKET
-        value: auditflow-uploads
+        value: agasax-auditflow-files
       - key: SPACES_REGION
-        value: blr1
+        value: sgp1
       - key: SPACES_KEY
         type: SECRET
       - key: SPACES_SECRET
@@ -38,4 +40,7 @@ services:
       - key: BLOB_READ_WRITE_TOKEN
         type: SECRET
       - key: APP_URL
-        value: ${APP_URL}
+        value: https://filemanagement.agasax.tech
+domains:
+  - domain: filemanagement.agasax.tech
+    type: PRIMARY
