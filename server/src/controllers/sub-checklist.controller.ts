@@ -420,47 +420,93 @@ export const reorderSubItems = async (req: AuthenticatedRequest, res: Response):
   }
 };
 
-// PUT /working-items/:id/sub-items/status  { status }  (page-level Started / Completed / Reviewed)
+// Each action only moves points forward; it never undoes finished or reviewed work
+const BULK_FROM: Record<string, string[]> = {
+  [DRAFT_STATUS]: ['Not Started', 'Started'],
+  Completed: ['Not Started', 'Started', 'In Progress'],
+  [REVIEWED_STATUS]: ['Completed', MODIFIED_SINCE_REVIEWED],
+};
+
+/** Checks a bulk status request; sends the error and returns false when it is not allowed. */
+const checkBulkStatus = (req: AuthenticatedRequest, res: Response, status: string): boolean => {
+  if (!BULK_FROM[status]) {
+    res.status(400).json({ error: 'Choose Completed or Reviewed.' });
+    return false;
+  }
+  if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
+    res.status(403).json({ error: 'Only reviewers (Senior and above) can mark points as Reviewed.' });
+    return false;
+  }
+  return true;
+};
+
+/** Moves every eligible point of one checklist to `status`; returns how many changed. */
+const applyBulkStatus = async (workingId: number, status: string) => {
+  await ensureSubItems(workingId);
+  const result = await prisma.subChecklistItem.updateMany({
+    where: { working_id: workingId, status: { in: BULK_FROM[status] } },
+    data: { status, ...(status === REVIEWED_STATUS ? { reviewed_at: new Date() } : {}) },
+  });
+  const total = await prisma.subChecklistItem.count({ where: { working_id: workingId } });
+  await recomputeParentStatus(workingId);
+  return { updated: result.count, total };
+};
+
+// PUT /working-items/:id/sub-items/status  { status }  (one checklist)
 export const bulkSetSubItemStatus = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const workingId = parseInt(req.params.id, 10);
     const status = String(req.body.status || '');
-    // Each action only moves points forward; it never undoes finished or reviewed work
-    const fromByAction: Record<string, string[]> = {
-      [DRAFT_STATUS]: ['Not Started', 'Started'],
-      Completed: ['Not Started', 'Started', 'In Progress'],
-      [REVIEWED_STATUS]: ['Completed', MODIFIED_SINCE_REVIEWED],
-    };
-    const from = fromByAction[status];
-    if (!from) {
-      res.status(400).json({ error: 'Choose Started, Completed or Reviewed.' });
-      return;
-    }
-    if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
-      res.status(403).json({ error: 'Only reviewers (Senior and above) can mark points as Reviewed.' });
-      return;
-    }
-
-    await ensureSubItems(workingId);
-    const result = await prisma.subChecklistItem.updateMany({
-      where: { working_id: workingId, status: { in: from } },
-      data: { status, ...(status === REVIEWED_STATUS ? { reviewed_at: new Date() } : {}) },
-    });
-    const total = await prisma.subChecklistItem.count({ where: { working_id: workingId } });
-    await recomputeParentStatus(workingId);
+    if (!checkBulkStatus(req, res, status)) return;
+    const { updated, total } = await applyBulkStatus(workingId, status);
     await logActivity(
       req,
       'BULK_SUB_CHECKLIST_STATUS',
       workingId,
-      `Marked ${result.count} of ${total} points of checklist ${workingId} as ${statusDisplay(status)}.`
+      `Marked ${updated} of ${total} points of checklist ${workingId} as ${statusDisplay(status)}.`
     );
-    res.json({ success: true, updated: result.count, total });
+    res.json({ success: true, updated, total });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 };
 
-// DELETE /sub-items/:subId  (partners only)
+// PUT /working-items/sub-items/status  { working_ids: number[], status }  (parent checklist multi-select)
+export const bulkSetChecklistsStatus = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const status = String(req.body.status || '');
+    const raw: unknown[] = Array.isArray(req.body.working_ids) ? req.body.working_ids : [];
+    const ids = [...new Set(raw.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (ids.length === 0) {
+      res.status(400).json({ error: 'Select at least one checklist.' });
+      return;
+    }
+    if (ids.length > 500) {
+      res.status(400).json({ error: 'Select at most 500 checklists at a time.' });
+      return;
+    }
+    if (!checkBulkStatus(req, res, status)) return;
+
+    const existing = await prisma.workingItem.findMany({ where: { working_id: { in: ids } }, select: { working_id: true } });
+    let updated = 0;
+    let total = 0;
+    for (const { working_id } of existing) {
+      const r = await applyBulkStatus(working_id, status);
+      updated += r.updated;
+      total += r.total;
+    }
+    await logActivity(
+      req,
+      'BULK_SUB_CHECKLIST_STATUS',
+      existing[0]?.working_id ?? 0,
+      `Marked ${updated} of ${total} points across ${existing.length} checklists (${existing.map((e) => e.working_id).join(', ')}) as ${statusDisplay(status)}.`
+    );
+    res.json({ success: true, updated, total, checklists: existing.length });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
 export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);

@@ -4,10 +4,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { ORIGINAL_EXCEL_CATEGORIES, MANAGEMENT_ROLES, hasRole } from '@shared/types';
+import { ORIGINAL_EXCEL_CATEGORIES, MANAGEMENT_ROLES, REVIEWER_ROLES, REVIEWED_STATUS, hasRole } from '@shared/types';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
-import { procedureTitle } from '../utils/checklist';
+import { procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
 import {
   ArrowLeft,
   Search,
@@ -19,6 +19,9 @@ import {
   CheckCircle2,
   AlertCircle,
   ChevronRightCircle,
+  ShieldCheck,
+  Loader2,
+  X,
 } from 'lucide-react';
 
 /** Item refs like "4.10" sort after "4.9". */
@@ -31,6 +34,23 @@ const compareRefs = (a: string, b: string) => {
   }
   return 0;
 };
+
+/** Header checkbox that shows a partial selection as indeterminate. */
+const SelectAllBox: React.FC<{ checked: boolean; partial: boolean; onChange: () => void; label: string }> = ({ checked, partial, onChange, label }) => {
+  const ref = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = partial;
+  }, [partial]);
+  return (
+    <input ref={ref} type="checkbox" checked={checked} onChange={onChange} aria-label={label} title={label} className="w-4 h-4 accent-blue-600 cursor-pointer align-middle" />
+  );
+};
+
+/** Parent-level bulk actions for the selected checklists. */
+const BULK_ACTIONS = [
+  { status: 'Completed', label: 'Completed', icon: CheckCircle2, tone: 'bg-emerald-600 hover:bg-emerald-700' },
+  { status: REVIEWED_STATUS, label: 'Reviewed', icon: ShieldCheck, tone: 'bg-purple-600 hover:bg-purple-700' },
+];
 
 const QuerySheetSummary: React.FC<{ subItems: any[] }> = ({ subItems }) => {
   const queries = (subItems || []).filter((s) => s.query_comment && s.query_comment.trim());
@@ -61,6 +81,8 @@ export const EngagementChecklist: React.FC = () => {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const canAssign = hasRole(user?.role, MANAGEMENT_ROLES);
+  const isReviewer = hasRole(user?.role, REVIEWER_ROLES);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const [searchTerm, setSearchTerm] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -99,6 +121,39 @@ export const EngagementChecklist: React.FC = () => {
     },
     onError: (err: any) => setToast({ type: 'error', message: err.response?.data?.error || 'Failed to update.' }),
   });
+
+  const bulkMutation = useMutation({
+    mutationFn: async ({ ids, status }: { ids: number[]; status: string }) =>
+      (await api.put('/working-items/sub-items/status', { working_ids: ids, status })).data,
+    onSuccess: (res, { status }) => {
+      queryClient.invalidateQueries({ queryKey: ['workingItems', engagementId] });
+      queryClient.invalidateQueries({ queryKey: ['workingItemDetail'] });
+      queryClient.invalidateQueries({ queryKey: ['engagements'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboardMetrics'] });
+      setSelected(new Set());
+      const label = statusLabel(status);
+      setToast({
+        type: 'success',
+        message: res.updated
+          ? `${res.updated} of ${res.total} points in ${res.checklists} ${res.checklists === 1 ? 'checklist' : 'checklists'} marked ${label}.`
+          : `No points needed to change to ${label}.`,
+      });
+    },
+    onError: (err: any) => setToast({ type: 'error', message: err.response?.data?.error || 'Could not update the status.' }),
+  });
+
+  const toggleSelected = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  const setMany = (ids: number[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
 
   const categories = useMemo(() => {
     const map = new Map<string, any[]>();
@@ -245,6 +300,52 @@ export const EngagementChecklist: React.FC = () => {
         </div>
       </div>
 
+      {/* Multi-select actions: mark every point of the selected checklists */}
+      <div className="sticky -top-6 lg:-top-8 z-30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          {selected.size > 0 ? (
+            <>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold">{selected.size}</span>
+              <span className="font-semibold text-slate-800">{selected.size === 1 ? 'checklist' : 'checklists'} selected</span>
+              <button
+                type="button"
+                onClick={() => setSelected(new Set())}
+                className="inline-flex items-center gap-1 ml-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-3 h-3" /> Clear
+              </button>
+            </>
+          ) : (
+            <span>Tick checklists to mark all their points Completed or Reviewed.</span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {BULK_ACTIONS.map(({ status, label, icon: Icon, tone }) => {
+            const locked = status === REVIEWED_STATUS && !isReviewer;
+            const busy = bulkMutation.isPending && bulkMutation.variables?.status === status;
+            return (
+              <button
+                key={status}
+                type="button"
+                disabled={selected.size === 0 || locked || bulkMutation.isPending}
+                title={
+                  locked
+                    ? 'Only reviewers (Senior and above) can mark Reviewed'
+                    : status === REVIEWED_STATUS
+                    ? 'Mark completed or modified points of the selected checklists Reviewed'
+                    : 'Mark every unfinished point of the selected checklists Completed'
+                }
+                onClick={() => bulkMutation.mutate({ ids: [...selected], status })}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${tone}`}
+              >
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Icon className="w-4 h-4" />}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Categories */}
       <div className="space-y-4">
         {isLoading ? (
@@ -263,6 +364,17 @@ export const EngagementChecklist: React.FC = () => {
                   className="flex items-center justify-between p-4 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40"
                 >
                   <div className="flex items-center space-x-3">
+                    <span onClick={(e) => e.stopPropagation()} className="flex items-center">
+                      <SelectAllBox
+                        checked={cat.items.every((wi) => selected.has(wi.working_id))}
+                        partial={cat.items.some((wi) => selected.has(wi.working_id)) && !cat.items.every((wi) => selected.has(wi.working_id))}
+                        onChange={() => {
+                          const ids = cat.items.map((wi) => wi.working_id);
+                          setMany(ids, !ids.every((id) => selected.has(id)));
+                        }}
+                        label={`Select all checklists in ${cat.name}`}
+                      />
+                    </span>
                     <div
                       className={`flex items-center justify-center w-7 h-7 rounded-lg ${
                         isOpen ? 'bg-blue-600 text-white' : 'bg-slate-200/70 text-slate-600'
@@ -281,12 +393,24 @@ export const EngagementChecklist: React.FC = () => {
 
                 {isOpen && (
                   <ScrollTable className="border-t border-slate-200">
-                    <table className="w-full text-xs text-left border-collapse min-w-[1100px]">
+                    <table className="w-full text-xs text-left border-collapse min-w-[1180px]">
                       <thead>
                         <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
+                          <th className="py-2.5 pl-4 pr-1 w-10">
+                            <SelectAllBox
+                              checked={cat.items.every((wi) => selected.has(wi.working_id))}
+                              partial={cat.items.some((wi) => selected.has(wi.working_id)) && !cat.items.every((wi) => selected.has(wi.working_id))}
+                              onChange={() => {
+                                const ids = cat.items.map((wi) => wi.working_id);
+                                setMany(ids, !ids.every((id) => selected.has(id)));
+                              }}
+                              label={`Select all checklists in ${cat.name}`}
+                            />
+                          </th>
                           <th className="py-2.5 px-3 w-20 text-center">Item Ref</th>
                           <th className="py-2.5 px-4 min-w-[320px]">Specific Audit Procedure</th>
                           <th className="py-2.5 px-3 w-32">Standard</th>
+                          <th className="py-2.5 px-3 w-36">Status</th>
                           <th className="py-2.5 px-3 w-44">Performed By</th>
                           <th className="py-2.5 px-3 w-44">Reviewed By</th>
                           <th className="py-2.5 px-3 min-w-[220px]">Query Sheet</th>
@@ -302,9 +426,20 @@ export const EngagementChecklist: React.FC = () => {
                               key={wi.working_id}
                               id={`row-${wi.working_id}`}
                               onClick={() => navigate(path)}
-                              className={`cursor-pointer hover:bg-blue-50/60 transition ${idx % 2 ? 'bg-slate-50/30' : 'bg-white'}`}
+                              className={`cursor-pointer hover:bg-blue-50/60 transition ${
+                                selected.has(wi.working_id) ? 'bg-blue-50' : idx % 2 ? 'bg-slate-50/30' : 'bg-white'
+                              }`}
                               title="Open Sub Checklist"
                             >
+                              <td className="py-3 pl-4 pr-1 align-top" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  checked={selected.has(wi.working_id)}
+                                  onChange={() => toggleSelected(wi.working_id)}
+                                  aria-label={`Select checklist ${wi.checklist_item.item_ref}`}
+                                  className="w-4 h-4 mt-0.5 accent-blue-600 cursor-pointer"
+                                />
+                              </td>
                               <td className="py-3 px-3 text-center align-top">
                                 <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-800">
                                   {wi.checklist_item.item_ref}
@@ -327,6 +462,17 @@ export const EngagementChecklist: React.FC = () => {
                                 ) : (
                                   <span className="text-slate-400">-</span>
                                 )}
+                              </td>
+                              <td className="py-3 px-3 align-top">
+                                {(() => {
+                                  const st = STATUS_STYLE[wi.status] || STATUS_STYLE['Not Started'];
+                                  return (
+                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-semibold whitespace-nowrap ${st.pill}`}>
+                                      <span className={`w-2 h-2 rounded-full ${st.dot}`} />
+                                      {statusLabel(wi.status || 'Not Started')}
+                                    </span>
+                                  );
+                                })()}
                               </td>
                               <td className="py-3 px-3 align-top" onClick={(e) => e.stopPropagation()}>
                                 {canAssign ? (

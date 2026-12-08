@@ -45,6 +45,7 @@ import {
   deleteSubItemAttachment,
   reorderSubItems,
   bulkSetSubItemStatus,
+  bulkSetChecklistsStatus,
 } from '../controllers/sub-checklist.controller';
 import {
   uploadAttachment,
@@ -132,6 +133,7 @@ router.post('/working-items/:id/review', authenticateToken, requireRole(REVIEWER
 // --- Sub checklists ---
 router.post('/working-items/:id/sub-items', authenticateToken, requireRole(ALL_ROLES), addSubItem);
 router.put('/working-items/:id/sub-items/order', authenticateToken, requireRole(ALL_ROLES), reorderSubItems);
+router.put('/working-items/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetChecklistsStatus);
 router.put('/working-items/:id/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetSubItemStatus);
 router.put('/sub-items/:subId', authenticateToken, requireRole(ALL_ROLES), updateSubItem);
 router.delete('/sub-items/:subId', authenticateToken, requireRole(REMOVE_ROLES), deleteSubItem);

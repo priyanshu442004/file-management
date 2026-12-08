@@ -220,9 +220,11 @@ export const RichTextEditor: React.FC<{
   /** Excel-style ribbon (Font / Alignment / Number / Styles groups) instead of the compact toolbar */
   ribbon?: boolean;
   minHeight?: number;
+  /** Fill the parent's height: the text area takes the remaining space and scrolls inside itself */
+  fill?: boolean;
   /** Right-click in the text opens the same formatting options as the toolbar, at the cursor */
   contextMenu?: boolean;
-}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus, ribbon, minHeight, contextMenu }) => {
+}> = ({ initialHtml, placeholder, onChange, onSubmit, autoFocus, ribbon, minHeight, fill, contextMenu }) => {
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -691,7 +693,11 @@ export const RichTextEditor: React.FC<{
   );
 
   return (
-    <div className="rounded-xl border border-slate-300 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 bg-white">
+    <div
+      className={`rounded-xl border border-slate-300 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 bg-white ${
+        fill ? 'h-full min-h-0 flex flex-col' : ''
+      }`}
+    >
       {ribbon ? (
         ribbonToolbar
       ) : (
@@ -739,7 +745,9 @@ export const RichTextEditor: React.FC<{
           }
         }}
         style={minHeight ? { minHeight } : undefined}
-        className="rich-text rich-editor min-h-[160px] max-h-[60vh] overflow-y-auto p-3 text-sm leading-relaxed focus:outline-none"
+        className={`rich-text rich-editor overflow-y-auto p-3 text-sm leading-relaxed focus:outline-none ${
+          fill ? 'flex-1 min-h-[120px]' : 'min-h-[160px] max-h-[60vh]'
+        }`}
       />
       {menuAt &&
         createPortal(

@@ -63,8 +63,11 @@ const StatusPill: React.FC<{ value: string; large?: boolean }> = ({ value, large
   );
 };
 
-/** The statuses a user can pick (stored value -> label via statusLabel). 'Modified Since Reviewed' is also set automatically. */
-const STATUS_OPTIONS: string[] = ['Not Started', DRAFT_STATUS, 'Completed', REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED];
+/**
+ * The statuses a user can pick (stored value -> label via statusLabel). "Started" is not offered:
+ * saving a draft sets it. 'Modified Since Reviewed' is also set automatically.
+ */
+const STATUS_OPTIONS: string[] = ['Not Started', 'Completed', REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED];
 
 /** Colour-coded status dropdown. The menu renders in a portal so the scrolling table can't clip it. */
 const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: string) => void; large?: boolean }> = ({
@@ -84,7 +87,7 @@ const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: 
     const r = btnRef.current.getBoundingClientRect();
     const menuH = STATUS_OPTIONS.length * 36 + 10;
     const below = window.innerHeight - r.bottom > menuH + 8;
-    setPos({ top: below ? r.bottom + 4 : r.top - menuH - 4, left: r.left, width: Math.max(r.width, 180) });
+    setPos({ top: below ? r.bottom + 4 : r.top - menuH - 4, left: Math.min(r.left, window.innerWidth - 200), width: Math.max(r.width, 190) });
 
     const close = () => setOpen(false);
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
@@ -104,15 +107,15 @@ const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: 
         ref={btnRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`w-full min-w-[140px] inline-flex items-center justify-between gap-2 py-1.5 pl-2.5 pr-2 rounded-full border font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+        className={`w-full inline-flex items-center justify-between gap-1.5 py-1.5 pl-2.5 pr-2 rounded-full border text-left font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 ${
           large ? 'text-xs' : 'text-[11px]'
         } ${style.pill}`}
       >
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span className={`w-2 h-2 rounded-full ${style.dot}`} />
+        <span className="inline-flex items-center gap-1.5 leading-tight">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${style.dot}`} />
           {statusLabel(value)}
         </span>
-        <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 opacity-70 transition ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open &&
@@ -160,16 +163,6 @@ const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: 
     </>
   );
 };
-
-/** Page-level bulk actions from the client sheet: Started / Completed / Reviewed. */
-const STATUS_ACTIONS: { status: string; label: string; icon: React.ElementType; on: string }[] = [
-  { status: DRAFT_STATUS, label: 'Started', icon: Save, on: 'bg-blue-600 text-white border-blue-600' },
-  { status: 'Completed', label: 'Completed', icon: CheckCircle2, on: 'bg-emerald-600 text-white border-emerald-600' },
-  { status: REVIEWED_STATUS, label: 'Reviewed', icon: ShieldCheck, on: 'bg-purple-600 text-white border-purple-600' },
-];
-
-/** Shortcuts at the top of the point editor: "Save as Draft" saves and marks the point Started. */
-const MODAL_ACTIONS = STATUS_ACTIONS.map((a) => (a.status === DRAFT_STATUS ? { ...a, label: 'Save as Draft' } : a));
 
 /** Assertion chips with a picker of the standard assertions (plus a free-text one). */
 const AssertionCell: React.FC<{ value: string; readOnly?: boolean; onSave: (v: string) => void }> = ({ value, readOnly, onSave }) => {
@@ -566,7 +559,7 @@ const WpRefCell: React.FC<{
           <button
             type="button"
             onClick={() => open(a)}
-            className="truncate font-semibold text-blue-700 hover:underline text-left cursor-pointer"
+            className="min-w-0 truncate font-semibold text-blue-700 hover:underline text-left cursor-pointer"
           >
             {a.file_name}
           </button>
@@ -643,9 +636,9 @@ const fromEditorHtml = (html: string) => {
 const splitAssertions = (v: string) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /**
- * Sheet-style editor for one sub checklist point (client's Excel mock-up): an Excel-like ribbon
- * over the Audit Procedure, then Assertion / Attachment / Status. The top bar has Save as Draft /
- * Completed / Reviewed shortcuts that save and set the status in one step.
+ * Full-screen, sheet-style editor for one sub checklist point (works like an Office page): the
+ * page itself never scrolls, only the Audit Procedure text box does. Top right: "Modified Since
+ * Reviewed" and "Save as Draft"; Cancel sits at the bottom.
  */
 const SubPointEditor: React.FC<{
   sub: any;
@@ -662,26 +655,34 @@ const SubPointEditor: React.FC<{
   const [procHtml, setProcHtml] = useState(startHtml);
   const [assertions, setAssertions] = useState<string[]>(() => splitAssertions(sub.assertion));
   const [custom, setCustom] = useState('');
-  const [status, setStatus] = useState<string>(sub.status === 'Started' ? DRAFT_STATUS : sub.status);
+  const currentStatus = sub.status === 'Started' ? DRAFT_STATUS : sub.status;
+  const [status, setStatus] = useState<string>(currentStatus);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    // The page behind must not scroll while the editor covers it
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [onCancel]);
 
   const procedure = fromEditorHtml(procHtml);
   const procChanged = canEditProcedure && sanitizeHtml(procHtml) !== sanitizeHtml(startHtml) && procedure !== (sub.description || '');
   const assertionValue = assertions.join(', ');
   const assertionChanged = assertionValue !== splitAssertions(sub.assertion).join(', ');
-  const currentStatus = sub.status === 'Started' ? DRAFT_STATUS : sub.status;
 
+  /** Save the edits. A point that is still "Not Started" when work is saved becomes Started (a draft). */
   const save = (statusOverride?: string) => {
     if (canEditProcedure && !procedure) {
       onToast('error', 'Audit procedure text cannot be empty.');
       return;
     }
-    const next = statusOverride ?? status;
+    let next = statusOverride ?? status;
+    if (!statusOverride && next === 'Not Started' && currentStatus === 'Not Started' && (procChanged || assertionChanged)) next = DRAFT_STATUS;
     if (next === REVIEWED_STATUS && next !== currentStatus && !canReview) {
       onToast('error', 'Only reviewers (Senior and above) can mark a point as Reviewed.');
       return;
@@ -699,172 +700,166 @@ const SubPointEditor: React.FC<{
 
   const toggle = (a: string) => setAssertions((d) => (d.includes(a) ? d.filter((x) => x !== a) : [...d, a]));
   const extras = assertions.filter((d) => !(AUDIT_ASSERTIONS as readonly string[]).includes(d));
-  const colHead = 'px-3 py-2 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600';
-  const colHeadSm = 'px-2.5 py-1 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600';
+  const colHeadSm = 'shrink-0 px-2.5 py-1 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600';
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-start sm:items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-sm overflow-y-auto" onClick={onCancel}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Edit sub checklist point ${sub.sno}`}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 my-auto"
-      >
-        {/* Title bar */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 rounded-t-2xl bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-900 text-white">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/15">#{sub.sno}</span>
-            <h3 className="text-sm font-bold truncate">Edit Sub Checklist Point</h3>
-            {!sub.is_default && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/30 text-blue-100">
-                Added by {sub.creator?.name || 'user'}
-              </span>
-            )}
-          </div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Sub checklist point ${sub.sno}`}
+      className="fixed inset-0 z-[90] bg-slate-50 flex flex-col overflow-hidden"
+    >
+      {/* Title bar: actions top right */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5 bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-900 text-white">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/15">#{sub.sno}</span>
+          <h3 className="text-sm font-bold truncate">Sub Checklist Point</h3>
+          <StatusPill value={sub.status} />
+          {!sub.is_default && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/30 text-blue-100">
+              Added by {sub.creator?.name || 'user'}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          <button
+            type="button"
+            disabled={saving}
+            title="Save and mark this point Modified Since Reviewed"
+            onClick={() => save(MODIFIED_SINCE_REVIEWED)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-xs font-semibold hover:bg-orange-100 disabled:opacity-50 cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5" /> Modified Since Reviewed
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            title="Save your changes (Ctrl + Enter)"
+            onClick={() => save()}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 disabled:opacity-50 cursor-pointer shadow-sm"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save as Draft
+          </button>
           <button type="button" onClick={onCancel} aria-label="Close" className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
 
-        {/* Action bar (top): Save as Draft / Completed / Reviewed save-and-mark shortcuts + Save */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2 border-b border-slate-200 bg-slate-50">
-          <p className="text-[10px] text-slate-500">Ctrl + Enter saves. Right-click the text for formatting. Editing a reviewed point marks it “Modified Since Reviewed”.</p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {MODAL_ACTIONS.map(({ status: st, label, icon: Icon }) => {
-              const locked = st === REVIEWED_STATUS && !canReview;
-              const tone = st === DRAFT_STATUS ? 'border-blue-300 text-blue-700 hover:bg-blue-50' : st === 'Completed' ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' : 'border-purple-300 text-purple-700 hover:bg-purple-50';
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  disabled={locked || saving}
-                  title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : st === DRAFT_STATUS ? 'Save as draft (marks the point Started)' : `Save and mark ${label}`}
-                  onClick={() => save(st)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border bg-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${tone}`}
-                >
-                  <Icon className="w-3.5 h-3.5" /> {label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => save()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 cursor-pointer shadow-sm"
-            >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
-            </button>
-            <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
-              Cancel
-            </button>
+      {/* Body fills the screen; only the procedure text box scrolls */}
+      <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 sm:p-4">
+        <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-200 bg-white overflow-clip">
+          <div className="shrink-0 px-3 py-2 bg-slate-100 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
+            <span>Audit Procedure</span>
+            {!canEditProcedure && (
+              <span className="inline-flex items-center gap-1 normal-case tracking-normal font-semibold text-slate-500">
+                <Lock className="w-3 h-3" /> Only a Partner can change this text
+              </span>
+            )}
+          </div>
+          <div className="flex-1 min-h-0 p-2">
+            {canEditProcedure ? (
+              <RichTextEditor ribbon fill initialHtml={startHtml} placeholder="Describe the audit procedure..." onChange={setProcHtml} onSubmit={() => save()} autoFocus contextMenu />
+            ) : (
+              <div className="h-full overflow-y-auto p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800">
+                <RichTextView value={sub.description || ''} />
+              </div>
+            )}
           </div>
         </div>
 
-        <div className="p-3 sm:p-4 space-y-3">
-          {/* Audit Procedure with the Excel-style ribbon */}
-          <div className="rounded-xl border border-slate-200 overflow-visible">
-            <div className={`${colHead} rounded-t-xl flex items-center justify-between`}>
-              <span>Audit Procedure</span>
-              {!canEditProcedure && (
-                <span className="inline-flex items-center gap-1 normal-case tracking-normal font-semibold text-slate-500">
-                  <Lock className="w-3 h-3" /> Only a Partner can change this text
-                </span>
-              )}
-            </div>
-            <div className="p-2">
-              {canEditProcedure ? (
-                <RichTextEditor ribbon initialHtml={startHtml} placeholder="Describe the audit procedure..." onChange={setProcHtml} onSubmit={() => save()} autoFocus minHeight={320} contextMenu />
-              ) : (
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800">
-                  <RichTextView value={sub.description || ''} />
-                </div>
-              )}
+        {/* Assertion | Attachment | Status (like the sheet's columns) */}
+        <div className="shrink-0 grid grid-cols-1 md:grid-cols-[1.4fr_1fr_0.8fr] max-h-[34vh] rounded-xl border border-slate-200 bg-white overflow-clip">
+          <div className="md:border-r border-slate-200 flex flex-col min-h-0">
+            <div className={colHeadSm}>Assertion</div>
+            <div className="p-2 space-y-1.5 overflow-y-auto">
+              <div className="flex flex-wrap gap-1">
+                {[...AUDIT_ASSERTIONS, ...extras].map((a) => (
+                  <label
+                    key={a}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] cursor-pointer ${
+                      assertions.includes(a) ? 'border-indigo-300 bg-indigo-50 text-indigo-800 font-semibold' : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <input type="checkbox" checked={assertions.includes(a)} onChange={() => toggle(a)} className="accent-indigo-600 w-3 h-3" />
+                    {a}
+                  </label>
+                ))}
+              </div>
+              <input
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const c = custom.replace(/,/g, ' ').trim();
+                    if (c && !assertions.includes(c)) setAssertions((d) => [...d, c]);
+                    setCustom('');
+                  }
+                }}
+                placeholder="Other assertion, then Enter..."
+                className="w-full px-2 py-1 text-[11px] rounded-md border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
             </div>
           </div>
 
-          {/* Assertion | Attachment | Status (like the sheet's columns) */}
-          <div className="grid grid-cols-1 md:grid-cols-[1.4fr_1fr_0.8fr] rounded-xl border border-slate-200 overflow-clip">
-            <div className="md:border-r border-slate-200">
-              <div className={colHeadSm}>Assertion</div>
-              <div className="p-2 space-y-1.5">
-                <div className="flex flex-wrap gap-1">
-                  {[...AUDIT_ASSERTIONS, ...extras].map((a) => (
-                    <label
-                      key={a}
-                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] cursor-pointer ${
-                        assertions.includes(a) ? 'border-indigo-300 bg-indigo-50 text-indigo-800 font-semibold' : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <input type="checkbox" checked={assertions.includes(a)} onChange={() => toggle(a)} className="accent-indigo-600 w-3 h-3" />
-                      {a}
-                    </label>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={custom}
-                    onChange={(e) => setCustom(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        const c = custom.replace(/,/g, ' ').trim();
-                        if (c && !assertions.includes(c)) setAssertions((d) => [...d, c]);
-                        setCustom('');
-                      }
-                    }}
-                    placeholder="Other assertion, then Enter..."
-                    className="flex-1 px-2 py-1 text-[11px] rounded-md border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
+          <div className="md:border-r border-t md:border-t-0 border-slate-200 flex flex-col min-h-0">
+            <div className={colHeadSm}>Attachment</div>
+            <div className="p-2 overflow-y-auto">
+              <WpRefCell
+                subId={sub.sub_id}
+                attachments={sub.attachments || []}
+                canRemove={() => isPartner}
+                onChanged={onAttachmentsChanged}
+                onToast={onToast}
+              />
+              <p className="mt-1 text-[10px] text-slate-400">Files save as soon as they upload.</p>
             </div>
+          </div>
 
-            <div className="md:border-r border-t md:border-t-0 border-slate-200">
-              <div className={colHeadSm}>Attachment</div>
-              <div className="p-2">
-                <WpRefCell
-                  subId={sub.sub_id}
-                  attachments={sub.attachments || []}
-                  canRemove={() => isPartner}
-                  onChanged={onAttachmentsChanged}
-                  onToast={onToast}
-                />
-                <p className="mt-1 text-[10px] text-slate-400">Files save as soon as they upload.</p>
-              </div>
-            </div>
-
-            <div className="border-t md:border-t-0 border-slate-200">
-              <div className={colHeadSm}>Status</div>
-              <div className="p-2 space-y-1">
-                {STATUS_OPTIONS.map((st) => {
-                  const sty = STATUS_STYLE[st];
-                  const active = st === status;
-                  const locked = st === REVIEWED_STATUS && !canReview && currentStatus !== REVIEWED_STATUS;
-                  return (
-                    <button
-                      key={st}
-                      type="button"
-                      disabled={locked}
-                      title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : undefined}
-                      onClick={() => setStatus(st)}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition ${
-                        active ? sty.pill : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                      } ${locked ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${sty.dot}`} />
-                        {st === DRAFT_STATUS ? 'Save as Draft' : statusLabel(st)}
-                      </span>
-                      {active ? <Check className="w-3.5 h-3.5" /> : locked ? <Lock className="w-3 h-3" /> : null}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="border-t md:border-t-0 border-slate-200 flex flex-col min-h-0">
+            <div className={colHeadSm}>Status</div>
+            <div className="p-2 space-y-1 overflow-y-auto">
+              {STATUS_OPTIONS.map((st) => {
+                const sty = STATUS_STYLE[st];
+                const active = st === status;
+                const locked = st === REVIEWED_STATUS && !canReview && currentStatus !== REVIEWED_STATUS;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={locked}
+                    title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : undefined}
+                    onClick={() => setStatus(st)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-0.5 rounded-md text-[11px] font-semibold border transition ${
+                      active ? sty.pill : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                    } ${locked ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${sty.dot}`} />
+                      {statusLabel(st)}
+                    </span>
+                    {active ? <Check className="w-3.5 h-3.5" /> : locked ? <Lock className="w-3 h-3" /> : null}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
+      </div>
 
+      {/* Bottom bar: Cancel */}
+      <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-t border-slate-200 bg-white">
+        <p className="text-[10px] text-slate-500 hidden sm:block">
+          Ctrl + Enter saves. Right-click the text for formatting. Editing a reviewed point marks it “Modified Since Reviewed”.
+        </p>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="ml-auto px-5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+        >
+          Cancel
+        </button>
       </div>
     </div>,
     document.body
@@ -1005,19 +1000,6 @@ export const SubChecklist: React.FC = () => {
     },
   });
 
-  const bulkMutation = useMutation({
-    mutationFn: async (status: string) => (await api.put(`/working-items/${workingId}/sub-items/status`, { status })).data,
-    onSuccess: (res, status) => {
-      invalidate();
-      const label = statusLabel(status);
-      setToast({
-        type: 'success',
-        message: res.updated ? `${res.updated} of ${res.total} points marked ${label}.` : `No points needed to change to ${label}.`,
-      });
-    },
-    onError: onErr,
-  });
-
   const subItems: any[] = detail?.sub_items || [];
 
   const moveTo = (fromId: number, toId: number) => {
@@ -1140,23 +1122,36 @@ export const SubChecklist: React.FC = () => {
   const canEditDesc = (s: any) => !s.is_default || isPartner;
 
   const renderTable = (large: boolean) => (
-    <table className={`w-full text-left border-collapse ${large ? 'text-sm min-w-[1200px]' : 'text-xs min-w-[1280px]'}`}>
+    <table className={`w-full table-fixed text-left border-collapse ${large ? 'text-sm min-w-[1100px]' : 'text-xs min-w-[900px]'}`}>
+      {/* Fixed widths for the narrow columns; procedure / observations / query share the rest */}
+      <colgroup>
+        {!large && <col className="w-7" />}
+        <col className="w-10" />
+        <col />
+        <col className={large ? 'w-40' : 'w-28'} />
+        <col className={large ? 'w-48' : 'w-36'} />
+        <col className="w-[15%]" />
+        <col className="w-[15%]" />
+        <col className={large ? 'w-40' : 'w-32'} />
+        {!large && <col className="w-11" />}
+        {!large && <col className="w-11" />}
+      </colgroup>
       <thead>
         <tr
-          className={`bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wider whitespace-nowrap ${
+          className={`bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wide ${
             large ? 'text-xs' : 'text-[10px]'
           }`}
         >
-          {!large && <th className="py-2.5 pl-2 w-8" aria-label="Drag to reorder" />}
-          <th className="py-2.5 px-3 w-14 text-center">S No.</th>
-          <th className="py-2.5 px-3 min-w-[220px]">Audit Procedure</th>
-          <th className="py-2.5 px-3 w-44">Assertion</th>
-          <th className="py-2.5 px-3 w-52">Attachment</th>
-          <th className="py-2.5 px-3 min-w-[200px]">Audit Observations</th>
-          <th className="py-2.5 px-3 min-w-[200px]">Query Sheet</th>
-          <th className="py-2.5 px-3 w-[150px]">Status</th>
-          {!large && <th className="py-2.5 px-2 w-24 text-center">Copy Link</th>}
-          {!large && <th className="py-2.5 px-2 w-20 text-center">Action</th>}
+          {!large && <th className="py-2.5 pl-1.5" aria-label="Reorder" />}
+          <th className="py-2.5 px-1 text-center">S No.</th>
+          <th className="py-2.5 px-2">Audit Procedure</th>
+          <th className="py-2.5 px-2">Assertion</th>
+          <th className="py-2.5 px-2">Attachment</th>
+          <th className="py-2.5 px-2">Audit Observations</th>
+          <th className="py-2.5 px-2">Query Sheet</th>
+          <th className="py-2.5 px-2">Status</th>
+          {!large && <th className="py-2.5 px-1 text-center">Link</th>}
+          {!large && <th className="py-2.5 px-1 text-center" aria-label="Remove" />}
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
@@ -1182,7 +1177,7 @@ export const SubChecklist: React.FC = () => {
               }`}
             >
               {!large && (
-                <td className="py-3 pl-2">
+                <td className="py-3 pl-1">
                   <button
                     type="button"
                     title="Drag to reorder (or focus and use the arrow keys)"
@@ -1204,11 +1199,11 @@ export const SubChecklist: React.FC = () => {
                   </button>
                 </td>
               )}
-              <td className="py-3 px-3 text-center font-mono font-bold text-slate-700">{s.sno}</td>
+              <td className="py-3 px-1 text-center font-mono font-bold text-slate-700">{s.sno}</td>
 
               {/* Audit procedure text (may carry formatting from the editor) */}
               <td
-                className={`py-3 px-3 ${large ? '' : 'cursor-pointer hover:bg-blue-50/60'}`}
+                className={`py-3 px-2 break-words ${large ? '' : 'cursor-pointer hover:bg-blue-50/60'}`}
                 title={large ? undefined : 'Click to open this point'}
                 onClick={large ? undefined : () => setEditingId(s.sub_id)}
               >
@@ -1223,7 +1218,7 @@ export const SubChecklist: React.FC = () => {
               </td>
 
               {/* Assertion */}
-              <td className="py-3 px-3">
+              <td className="py-3 px-2">
                 <AssertionCell
                   value={s.assertion || ''}
                   readOnly={large}
@@ -1232,7 +1227,7 @@ export const SubChecklist: React.FC = () => {
               </td>
 
               {/* Attachment */}
-              <td className="py-3 px-3">
+              <td className="py-3 px-2">
                 <WpRefCell
                   subId={s.sub_id}
                   readOnly={large}
@@ -1244,7 +1239,7 @@ export const SubChecklist: React.FC = () => {
               </td>
 
               {/* Observations / remarks (formatted; links pasted here are clickable) */}
-              <td className="py-3 px-3">
+              <td className="py-3 px-2 break-words">
                 {large ? (
                   s.observations_remarks ? (
                     <RichTextView value={s.observations_remarks} />
@@ -1264,7 +1259,7 @@ export const SubChecklist: React.FC = () => {
               </td>
 
               {/* Query sheet: reviewers write, everyone else reads */}
-              <td className="py-3 px-3">
+              <td className="py-3 px-2 break-words">
                 {large ? (
                   s.query_comment ? (
                     <RichTextView value={s.query_comment} />
@@ -1296,8 +1291,8 @@ export const SubChecklist: React.FC = () => {
                 )}
               </td>
 
-              {/* Status: Started / Completed / Reviewed */}
-              <td className="py-3 px-3">
+              {/* Status */}
+              <td className="py-3 px-2">
                 <StatusSelect
                   value={s.status}
                   large={large}
@@ -1307,44 +1302,50 @@ export const SubChecklist: React.FC = () => {
               </td>
 
               {!large && (
-                <td className="py-3 px-3 text-center">
-                  <CopyLinkButton path={rowPath} />
+                <td className="py-3 px-1 text-center">
+                  <CopyLinkButton path={rowPath} iconOnly />
                 </td>
               )}
 
               {!large && (
-                <td className="py-3 px-3 text-center">
+                <td className="py-3 px-1 text-center">
                   {!isPartner ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 font-semibold" title="Only a Partner can remove points">
-                      <Lock className="w-3 h-3" /> Partner only
+                    <span className="inline-flex text-slate-300" title="Only a Partner can remove points">
+                      <Lock className="w-3.5 h-3.5" />
                     </span>
                   ) : confirmDeleteId === s.sub_id ? (
                     <div className="flex flex-col items-center gap-1">
                       <button
                         type="button"
+                        title="Confirm remove"
+                        aria-label={`Confirm removing point ${s.sno}`}
                         onClick={() => {
                           deleteMutation.mutate(s.sub_id);
                           setConfirmDeleteId(null);
                         }}
-                        className="px-2 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+                        className="p-1 rounded-lg bg-red-600 text-white hover:bg-red-700 cursor-pointer"
                       >
-                        Confirm
+                        <Check className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
+                        title="Keep this point"
+                        aria-label="Cancel remove"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="text-[10px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                        className="p-1 rounded-lg border border-slate-300 text-slate-500 hover:text-slate-800 cursor-pointer"
                       >
-                        Cancel
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ) : (
                     <button
                       type="button"
+                      title="Remove this point"
+                      aria-label={`Remove point ${s.sno}`}
                       onClick={() => setConfirmDeleteId(s.sub_id)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-[11px] font-semibold cursor-pointer"
+                      className="p-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer"
                     >
-                      <Trash2 className="w-3 h-3" /> Remove
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </td>
@@ -1467,20 +1468,6 @@ export const SubChecklist: React.FC = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900">Sub Check List</h2>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1">
-              <GripVertical className="w-3 h-3" /> Drag to reorder
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Pencil className="w-3 h-3" /> Click a point to open it
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded bg-blue-100 border border-blue-200" /> Added points
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded bg-orange-100 border border-orange-200" /> Modified since reviewed
-            </span>
-          </div>
         </div>
 
         <ScrollTable>{renderTable(false)}</ScrollTable>
@@ -1509,41 +1496,6 @@ export const SubChecklist: React.FC = () => {
           </button>
         </form>
 
-        {/* Page-level actions: Started / Completed / Reviewed */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-200">
-          <p className="text-[11px] text-slate-500 max-w-xl">
-            Apply to every point: <b>Started</b> marks points not started yet, <b>Completed</b> marks every unfinished point, and{' '}
-            <b>Reviewed</b> (reviewers only) marks completed or modified points. Finished or reviewed work is never undone.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {STATUS_ACTIONS.map(({ status, label, icon: Icon }) => {
-              const locked = status === REVIEWED_STATUS && !isReviewer;
-              const tone =
-                status === DRAFT_STATUS
-                  ? 'bg-blue-600 hover:bg-blue-700'
-                  : status === 'Completed'
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-purple-600 hover:bg-purple-700';
-              return (
-                <button
-                  key={status}
-                  type="button"
-                  disabled={locked || bulkMutation.isPending}
-                  title={locked ? 'Only reviewers (Senior and above) can mark Reviewed' : `Mark points ${label}`}
-                  onClick={() => bulkMutation.mutate(status)}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${tone}`}
-                >
-                  {bulkMutation.isPending && bulkMutation.variables === status ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Icon className="w-4 h-4" />
-                  )}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
 
       {/* View Access */}
