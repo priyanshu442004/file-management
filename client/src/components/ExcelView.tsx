@@ -5,6 +5,7 @@ import '@fortune-sheet/react/dist/index.css';
 import { transformExcelToFortune, transformFortuneToExcel } from '@corbe30/fortune-excel';
 import * as feConstants from '@corbe30/fortune-excel/dist/common/constant';
 import * as feEmf from '@corbe30/fortune-excel/dist/common/emf';
+import JSZip from 'jszip';
 import api from '../services/api';
 import { ConfirmDialog } from './ContextMenu';
 import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw } from 'lucide-react';
@@ -63,16 +64,153 @@ type Props = {
   emf.__safe = true;
 })();
 const KNOWN_VALIDATION = new Set(['dropdown', 'checkbox', 'number', 'number_integer', 'number_decimal', 'text_content', 'text_length', 'date', 'validity']);
+const hasContent = (v: any) =>
+  v != null &&
+  (typeof v !== 'object' ||
+    (v.v != null && v.v !== '') ||
+    !!v.f ||
+    !!v.mc ||
+    (Array.isArray(v.ct?.s) && v.ct.s.some((p: any) => p?.v)));
+
+/*
+ * Some templates format whole rows to column XFD (16,384 columns) or whole columns down a million
+ * rows. Fortune then lays out every one of those empty cells and the tab freezes. Keep the used
+ * area plus a working margin; anything beyond it is empty formatting.
+ */
+const trimSheet = (s: any) => {
+  const cd: any[] = Array.isArray(s.celldata) ? s.celldata : [];
+  let maxR = 0;
+  let maxC = 0;
+  for (const c of cd) {
+    if (!hasContent(c.v)) continue;
+    if (c.r > maxR) maxR = c.r;
+    if (c.c > maxC) maxC = c.c;
+  }
+  for (const m of Object.values<any>(s.config?.merge || {})) {
+    maxR = Math.max(maxR, m.r + (m.rs || 1) - 1);
+    maxC = Math.max(maxC, m.c + (m.cs || 1) - 1);
+  }
+  for (const img of s.images || []) {
+    if (img?.fromRow != null) maxR = Math.max(maxR, img.toRow ?? img.fromRow);
+    if (img?.fromCol != null) maxC = Math.max(maxC, img.toCol ?? img.fromCol);
+  }
+  const keepR = Math.max(maxR + 50, 99);
+  const keepC = Math.max(maxC + 10, 25);
+  if (cd.some((c) => c.r > keepR || c.c > keepC)) s.celldata = cd.filter((c) => c.r <= keepR && c.c <= keepC);
+  const cfg = s.config;
+  if (cfg) {
+    for (const k of ['columnlen', 'customWidth', 'colhidden']) {
+      if (cfg[k]) for (const key of Object.keys(cfg[k])) if (Number(key) > keepC) delete cfg[k][key];
+    }
+    for (const k of ['rowlen', 'customHeight', 'rowhidden']) {
+      if (cfg[k]) for (const key of Object.keys(cfg[k])) if (Number(key) > keepR) delete cfg[k][key];
+    }
+    if (Array.isArray(cfg.borderInfo)) {
+      cfg.borderInfo = cfg.borderInfo.filter((b: any) => {
+        if (b?.rangeType === 'cell') return b.value?.row_index <= keepR && b.value?.col_index <= keepC;
+        for (const r of b?.range || []) {
+          if (r.row) r.row = [Math.min(r.row[0], keepR), Math.min(r.row[1], keepR)];
+          if (r.column) r.column = [Math.min(r.column[0], keepC), Math.min(r.column[1], keepC)];
+        }
+        return true;
+      });
+    }
+  }
+  if (!s.row || s.row > keepR + 1) s.row = keepR + 1;
+  if (!s.column || s.column > keepC + 1) s.column = keepC + 1;
+};
+
 const cleanSheets = (sheets: any[]) => {
   for (const s of sheets) {
-    const dv = s?.dataVerification;
+    if (!s) continue;
+    trimSheet(s);
+    const dv = s.dataVerification;
     if (!dv) continue;
     for (const k of Object.keys(dv)) {
       const v = dv[k];
-      if (!v || !KNOWN_VALIDATION.has(v.type) || (v.type !== 'dropdown' && v.type !== 'checkbox' && !v.type2)) delete dv[k];
+      const [r, c] = k.split('_').map(Number);
+      if (r > (s.row ?? Infinity) || c > (s.column ?? Infinity)) delete dv[k];
+      else if (!v || !KNOWN_VALIDATION.has(v.type) || (v.type !== 'dropdown' && v.type !== 'checkbox' && !v.type2)) delete dv[k];
     }
   }
   return sheets;
+};
+
+/*
+ * fortune-excel's reader slows down sharply with the number of cells, and some templates carry
+ * formatting on tens of thousands of empty cells (whole rows styled out to column XFD): one 300 KB
+ * lead schedule took minutes and froze the tab. Before handing a workbook over, drop empty cells
+ * and rows far outside the area actually used. Only the copy being opened changes; Download
+ * original still serves the file as it is.
+ */
+const colNum = (letters: string) => {
+  let n = 0;
+  for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
+  return n;
+};
+const colName = (n: number) => {
+  let s = '';
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+};
+const CELL_RE = /<c\b[^>]*?\br="([A-Z]+)(\d+)"[^>]*?(?:\/>|>([\s\S]*?)<\/c>)/g;
+const slimSheetXml = (xml: string): string => {
+  let maxR = 1;
+  let maxC = 1;
+  for (const m of xml.matchAll(CELL_RE)) {
+    const inner = m[3];
+    if (inner && /<(v|f|is)\b/.test(inner)) {
+      maxR = Math.max(maxR, Number(m[2]));
+      maxC = Math.max(maxC, colNum(m[1]));
+    }
+  }
+  // A merge widens the used area only when it starts inside it (some templates merge empty cells
+  // across the whole row in blocks of eight, out to column XFD)
+  const contentR = maxR;
+  const contentC = maxC;
+  for (const m of xml.matchAll(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)) {
+    if (Number(m[2]) > contentR || colNum(m[1]) > contentC) continue;
+    maxR = Math.max(maxR, Number(m[4]));
+    maxC = Math.max(maxC, colNum(m[3]));
+  }
+  const keepR = maxR + 50;
+  const keepC = maxC + 10;
+  let out = xml.replace(/<row\b[^>]*?\br="(\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g, (row, r) => (Number(r) > keepR ? '' : row));
+  out = out.replace(CELL_RE, (cell, col, row) => (colNum(col) > keepC || Number(row) > keepR ? '' : cell));
+  out = out.replace(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g, (mc, _c1, _r1, c2, r2) =>
+    colNum(c2) > keepC || Number(r2) > keepR ? '' : mc,
+  );
+  out = out.replace(/<mergeCells count="\d+">([\s\S]*?)<\/mergeCells>/, (_all, inner) => {
+    const n = (inner.match(/<mergeCell /g) || []).length;
+    return n ? `<mergeCells count="${n}">${inner}</mergeCells>` : '';
+  });
+  out = out.replace(/(<row\b[^>]*?\bspans=")\d+:\d+(")/g, `$1${1}:${keepC}$2`);
+  out = out.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:${colName(keepC)}${keepR}"/>`);
+  return out;
+};
+const slimWorkbook = async (buf: ArrayBuffer): Promise<ArrayBuffer> => {
+  try {
+    const zip = await JSZip.loadAsync(buf);
+    let changed = false;
+    for (const name of Object.keys(zip.files)) {
+      if (!/^xl\/worksheets\/sheet\d+\.xml$/i.test(name)) continue;
+      const xml = await zip.file(name)!.async('string');
+      if (xml.length < 200_000) continue;
+      const slim = slimSheetXml(xml);
+      if (slim.length < xml.length) {
+        zip.file(name, slim);
+        changed = true;
+      }
+    }
+    return changed ? await zip.generateAsync({ type: 'arraybuffer' }) : buf;
+  } catch (err) {
+    console.warn('[ExcelView] could not pre-trim the workbook; opening it as it is', err);
+    return buf;
+  }
 };
 
 const gzip = async (text: string): Promise<Blob> => {
@@ -125,7 +263,9 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
     const buf = (await api.get(`/checklist-files/${sub.template.file_id}/file?variant=${variant}`, { responseType: 'arraybuffer' })).data;
     const name = sub.template.has_view ? `${fileBase}.xlsx` : sub.template.name;
     let parsed: any[] = [];
-    await transformExcelToFortune(new File([buf], name), (s: any[]) => (parsed = s), () => undefined, { current: null });
+    const isOldXls = /\.xls$/i.test(name);
+    const input = isOldXls ? buf : await slimWorkbook(buf);
+    await transformExcelToFortune(new File([input], name), (s: any[]) => (parsed = s), () => undefined, { current: null });
     return cleanSheets(parsed);
   }, [sub.template, fileBase]);
 
