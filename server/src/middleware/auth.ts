@@ -22,6 +22,31 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
+// Every API call checks the account; the database is remote (~100 ms a query), so the answer is
+// kept for a few seconds. Changes to an account call forgetUser() so they apply at once.
+type CachedUser = { user_id: number; email: string; role: string; name: string; is_active: boolean; must_change_password: boolean };
+const USER_TTL_MS = 15_000;
+const userCache = new Map<number, { at: number; user: CachedUser | null }>();
+const lookupUser = async (userId: number): Promise<CachedUser | null> => {
+  const hit = userCache.get(userId);
+  if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.user;
+  const user = await prisma.user.findUnique({
+    where: { user_id: userId },
+    select: { user_id: true, email: true, role: true, name: true, is_active: true, must_change_password: true },
+  });
+  userCache.set(userId, { at: Date.now(), user });
+  return user;
+};
+export const forgetUser = (userId?: number) => (userId ? userCache.delete(userId) : userCache.clear());
+// Any write to users (role, deactivation, password reset flag) drops the cached answers
+prisma.$use(async (params, next) => {
+  const result = await next(params);
+  if (params.model === 'User' && !['findUnique', 'findFirst', 'findMany', 'count', 'aggregate', 'groupBy', 'findUniqueOrThrow', 'findFirstOrThrow'].includes(params.action)) {
+    forgetUser();
+  }
+  return result;
+});
+
 export const authenticateToken = async (
   req: AuthenticatedRequest,
   res: Response,
@@ -43,10 +68,7 @@ export const authenticateToken = async (
       name: string;
     };
 
-    const user = await prisma.user.findUnique({
-      where: { user_id: decoded.user_id },
-      select: { user_id: true, email: true, role: true, name: true, is_active: true, must_change_password: true },
-    });
+    const user = await lookupUser(decoded.user_id);
 
     if (!user || !user.is_active) {
       res.status(403).json({ error: 'User account is inactive or not found.' });

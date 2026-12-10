@@ -14,6 +14,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useWorkspaceSettings } from '../components/layout/Sidebar';
 import api from '../services/api';
+import { ChecklistLibraryPanel } from '../components/ChecklistLibraryPanel';
+import { LIBRARY_ROLES, hasRole } from '@shared/types';
 
 const WORKSPACE_FIELDS: { key: string; label: string; type?: string; mono?: boolean }[] = [
   { key: 'firm_name', label: 'Firm Name' },
@@ -21,7 +23,6 @@ const WORKSPACE_FIELDS: { key: string; label: string; type?: string; mono?: bool
   { key: 'firm_email', label: 'Firm Email', type: 'email' },
   { key: 'firm_phone', label: 'Firm Phone' },
   { key: 'firm_address', label: 'Firm Address' },
-  { key: 'active_workspace', label: 'Active Workspace' },
   { key: 'framework_standard', label: 'Framework Standard' },
   { key: 'max_engagement_days', label: 'Max Engagement Window (Days)', type: 'number' },
 ];
@@ -337,6 +338,8 @@ export const Settings: React.FC = () => {
           )}
         </form>
       </div>
+
+      {hasRole(user?.role, LIBRARY_ROLES) && <ChecklistLibraryPanel />}
     </div>
   );
 };

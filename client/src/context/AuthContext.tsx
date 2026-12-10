@@ -13,6 +13,17 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/**
+ * The session check starts as soon as this module loads (in parallel with React starting up and
+ * the first page's code downloading) instead of after the first render.
+ */
+let initialMe: Promise<UserDTO | null> | null = localStorage.getItem('auditflow_token')
+  ? api.get('/auth/me').then(
+      (res) => res.data.user as UserDTO,
+      () => null
+    )
+  : null;
+
 export const ROLE_EMAILS: Record<UserRole, string> = {
   'Super Admin': 'superadmin@agarwal.com',
   'Admin': 'admin@agarwal.com',
@@ -35,15 +46,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsLoading(false);
         return;
       }
-      try {
-        const res = await api.get('/auth/me');
-        setUser(res.data.user);
-      } catch (err) {
+      const pending = initialMe || api.get('/auth/me').then((res) => res.data.user as UserDTO, () => null);
+      initialMe = null;
+      const me = await pending;
+      if (me) {
+        setUser(me);
+      } else {
         localStorage.removeItem('auditflow_token');
         setUser(null);
-      } finally {
-        setIsLoading(false);
       }
+      setIsLoading(false);
     };
 
     fetchMe();

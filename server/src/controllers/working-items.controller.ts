@@ -48,6 +48,8 @@ export const listWorkingItems = async (req: AuthenticatedRequest, res: Response)
             sno: true,
             description: true,
             status: true,
+            item_kind: true,
+            parent_sub_id: true,
             query_comment: true,
             query_at: true,
             query_user: { select: { user_id: true, name: true, role: true } },

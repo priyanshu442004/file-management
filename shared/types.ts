@@ -32,6 +32,14 @@ export const PARTNER_ROLES: UserRole[] = ['Super Admin', 'Partner', 'Quality Par
 export const REMOVE_ROLES: UserRole[] = PARTNER_ROLES;
 export const canRemove = (role: string | undefined | null): boolean => hasRole(role, REMOVE_ROLES);
 
+// Editing the predefined (master) checklist points and moving rows with cut / paste:
+// Partner, Admin and Manager levels (client feedback, Dec 2026)
+export const EDIT_PREDEFINED_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner', 'Manager'];
+export const canEditPredefined = (role: string | undefined | null): boolean => hasRole(role, EDIT_PREDEFINED_ROLES);
+
+// Uploading the statutory checklist library (BGJC folder) into the app
+export const LIBRARY_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner'];
+
 // Staff onboarding & user provisioning
 export const STAFF_MANAGER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Manager'];
 
@@ -69,8 +77,9 @@ export const getVisibleSubordinateRoles = (role: UserRole): UserRole[] => {
 };
 
 /**
- * Stored status values. Display names differ for two legacy values (see STATUS_LABELS):
- * 'In Progress' (and 'Started') is shown as "Started" and 'Pending' as "Reviewed".
+ * Stored status values. Display names differ for legacy values (see STATUS_LABELS):
+ * 'Pending' is shown as "Reviewed". Sub checklist points no longer use "Started" (Dec 2026);
+ * a parent checklist whose points are partly done shows "In Progress".
  * 'Modified Since Reviewed' can be picked by hand and is also set automatically when a reviewed point is changed.
  */
 export type WorkingItemStatus =
@@ -293,16 +302,16 @@ export const MODIFIED_SINCE_REVIEWED: WorkingItemStatus = 'Modified Since Review
 
 export const STATUS_LABELS: Record<string, string> = {
   'Not Started': 'Not Started',
-  Started: 'Started',
-  'In Progress': 'Started',
+  Started: 'In Progress',
+  'In Progress': 'In Progress',
   Pending: 'Reviewed',
   Completed: 'Completed',
   'Modified Since Reviewed': 'Modified Since Reviewed',
 };
 export const statusDisplay = (s: string): string => STATUS_LABELS[s] || s;
 
-// Statuses a user picks on a sub checklist point (Dec 2026 feedback: Started / Completed / Reviewed / Modified Since Reviewed)
-export const SUB_ITEM_ACTION_STATUSES: WorkingItemStatus[] = ['In Progress', 'Completed', 'Pending', 'Modified Since Reviewed'];
+// Statuses a sub checklist point can hold (no "Started" since Dec 2026)
+export const SUB_ITEM_STATUSES: WorkingItemStatus[] = ['Not Started', 'Completed', 'Pending', 'Modified Since Reviewed'];
 
 // Work on the point is finished (counts towards progress)
 export const DONE_STATUSES: string[] = ['Pending', 'Completed', 'Modified Since Reviewed'];
@@ -322,3 +331,35 @@ export const AUDIT_ASSERTIONS = [
 ] as const;
 
 export const MAX_WORKING_DAYS = 45;
+
+// ---------------------------------------------------------------------------
+// File-based checklists (Statutory Audit, BGJC library): a checklist row holds folders and
+// Excel workbooks instead of text points; Word files are its Guided Audit Procedures.
+// ---------------------------------------------------------------------------
+export type SubItemKind = 'point' | 'excel' | 'folder';
+export const STATUTORY_CATEGORY = 'Statutory Audit Checklist';
+
+/** Natural order for refs/names like "C2" < "C10", "4.9" < "4.10". */
+export const naturalCompare = (a: string, b: string): number =>
+  String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
+
+/** Category order of the parent checklist: the original Excel order first, then first appearance. */
+export const categoryRank = (name: string): number => {
+  const i = (ORIGINAL_EXCEL_CATEGORIES as readonly string[]).indexOf(name);
+  return i === -1 ? ORIGINAL_EXCEL_CATEGORIES.length : i;
+};
+
+/**
+ * Display order of an engagement's checklist rows. Rows carry an explicit sort_index once anything
+ * has been pasted or moved; before that the order is category, then item ref.
+ */
+export const compareWorkingItems = (a: any, b: any): number => {
+  const ca = a.display_category || a.checklist_item?.phase_category || '';
+  const cb = b.display_category || b.checklist_item?.phase_category || '';
+  if (ca !== cb) {
+    return categoryRank(ca) - categoryRank(cb) || naturalCompare(ca, cb);
+  }
+  if (a.sort_index != null && b.sort_index != null && a.sort_index !== b.sort_index) return a.sort_index - b.sort_index;
+  const byRef = naturalCompare(a.checklist_item?.item_ref || '', b.checklist_item?.item_ref || '');
+  return byRef || a.working_id - b.working_id;
+};

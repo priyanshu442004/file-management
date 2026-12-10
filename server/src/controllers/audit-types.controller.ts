@@ -7,6 +7,12 @@ import { CATEGORY_TO_PHASE_MAP, BLUEPRINT_PHASES } from '../../../shared/types';
 let cachedAuditTypes: any = null;
 const cachedChecklists = new Map<number, any>();
 
+/** Drop the cached lists after the master checklists change (library import). */
+export const clearAuditTypeCache = () => {
+  cachedAuditTypes = null;
+  cachedChecklists.clear();
+};
+
 export const listAuditTypes = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     if (cachedAuditTypes) {

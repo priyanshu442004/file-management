@@ -2,22 +2,23 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
 import {
-  STRICT_STATUSES,
   WorkingItemStatus,
   REVIEWER_ROLES,
   REVIEWED_STATUS,
   MODIFIED_SINCE_REVIEWED,
-  DRAFT_STATUS,
   hasRole,
   canRemove,
+  canEditPredefined,
   isDoneStatus,
   statusDisplay,
+  SUB_ITEM_STATUSES,
+  naturalCompare,
 } from '../../../shared/types';
 import { Readable } from 'stream';
 import { head as blobHead, get as blobGet } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
-import { SPACES_ENABLED, presignUpload, headObject, getObject } from '../lib/storage';
+import { SPACES_ENABLED, presignUpload, headObject, getObject, storeDelete } from '../lib/storage';
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
@@ -105,6 +106,7 @@ export const ensureSubItems = async (workingId: number): Promise<void> => {
   });
   if (!wi) return;
 
+  const files = await loadTemplateFiles(wi.checklist_item_id);
   const { points } = parseProcedurePoints(wi.checklist_item.procedure);
 
   // Serialize concurrent first loads of the same checklist row (prevents duplicate default points)
@@ -112,6 +114,10 @@ export const ensureSubItems = async (workingId: number): Promise<void> => {
     await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918273000000 + workingId);
     const again = await tx.subChecklistItem.count({ where: { working_id: workingId } });
     if (again > 0) return;
+    if (files.length) {
+      await createFromTemplate(tx, workingId, files);
+      return;
+    }
     await tx.subChecklistItem.createMany({
       data: points.map((p, idx) => ({
         working_id: workingId,
@@ -121,15 +127,70 @@ export const ensureSubItems = async (workingId: number): Promise<void> => {
         status: 'Not Started',
       })),
     });
+  }, { timeout: 20000 });
+};
+
+type TemplateFile = { file_id: number; parent_id: number | null; kind: string; name: string; sort: number };
+
+/** Folders and Excel files of a file-based checklist row (Word files are Guided Audit Procedures). */
+const loadTemplateFiles = (checklistItemId: number): Promise<TemplateFile[]> =>
+  prisma.checklistFile.findMany({
+    where: { checklist_item_id: checklistItemId, kind: { in: ['folder', 'excel'] } },
+    select: { file_id: true, parent_id: true, kind: true, name: true, sort: true },
   });
+
+/** Point text of a library file: its name without the extension. */
+export const templateTitle = (name: string) => name.replace(/\.(xlsx|xlsm|xltm|xls)$/i, '').replace(/\s+/g, ' ').trim();
+
+/** Creates the default points of a file-based row: folders (nested) and Excel workbooks, level by level. */
+const createFromTemplate = async (tx: any, workingId: number, files: TemplateFile[]) => {
+  const byParent = new Map<number | null, TemplateFile[]>();
+  files.forEach((f) => {
+    const k = f.parent_id;
+    if (!byParent.has(k)) byParent.set(k, []);
+    byParent.get(k)!.push(f);
+  });
+  const level = async (parentFileId: number | null, parentSubId: number | null) => {
+    const kids = (byParent.get(parentFileId) || []).sort((a, b) => a.sort - b.sort || naturalCompare(a.name, b.name));
+    if (!kids.length) return;
+    const created = await tx.subChecklistItem.createManyAndReturn({
+      data: kids.map((f, idx) => ({
+        working_id: workingId,
+        parent_sub_id: parentSubId,
+        sno: idx + 1,
+        description: f.kind === 'excel' ? templateTitle(f.name) : f.name.replace(/\s+/g, ' ').trim(),
+        is_default: true,
+        item_kind: f.kind,
+        template_id: f.file_id,
+        status: 'Not Started',
+      })),
+      select: { sub_id: true, template_id: true, item_kind: true },
+    });
+    for (const c of created) if (c.item_kind === 'folder') await level(c.template_id, c.sub_id);
+  };
+  await level(null, null);
 };
 
 /** Creates default points for every row of an engagement that has none, in one batched insert. */
 export const ensureEngagementSubItems = async (engagementId: number): Promise<void> => {
-  const missing = await prisma.workingItem.findMany({
+  const missingAll = await prisma.workingItem.findMany({
     where: { engagement_id: engagementId, sub_items: { none: {} } },
-    select: { working_id: true, checklist_item: { select: { procedure: true } } },
+    select: { working_id: true, checklist_item_id: true, checklist_item: { select: { procedure: true } } },
   });
+  if (missingAll.length === 0) return;
+
+  // File-based rows (statutory library) are built from their files, one row at a time
+  const fileBased = new Set(
+    (
+      await prisma.checklistFile.findMany({
+        where: { checklist_item_id: { in: [...new Set(missingAll.map((m) => m.checklist_item_id))] } },
+        select: { checklist_item_id: true },
+        distinct: ['checklist_item_id'],
+      })
+    ).map((f) => f.checklist_item_id)
+  );
+  for (const m of missingAll.filter((x) => fileBased.has(x.checklist_item_id))) await ensureSubItems(m.working_id);
+  const missing = missingAll.filter((x) => !fileBased.has(x.checklist_item_id));
   if (missing.length === 0) return;
 
   await prisma.$transaction(async (tx) => {
@@ -154,22 +215,41 @@ export const ensureEngagementSubItems = async (engagementId: number): Promise<vo
   }, { timeout: 20000 });
 };
 
-/** Parent working item status is derived from its sub-checklist statuses. */
-const recomputeParentStatus = async (workingId: number): Promise<void> => {
+/** Status of a group of points: Reviewed / Completed / Modified when all are done, In Progress when some are. */
+const deriveStatus = (statuses: string[]): WorkingItemStatus => {
+  if (statuses.length === 0) return 'Not Started';
+  if (statuses.every((s) => s === REVIEWED_STATUS)) return REVIEWED_STATUS;
+  if (statuses.every((s) => isDoneStatus(s)))
+    return statuses.some((s) => s === MODIFIED_SINCE_REVIEWED) ? MODIFIED_SINCE_REVIEWED : 'Completed';
+  if (statuses.every((s) => s === 'Not Started')) return 'Not Started';
+  return 'In Progress';
+};
+
+/**
+ * Parent working item status (and every folder's status) is derived from the points under it.
+ * Folders only summarise: their own stored status is never picked by hand.
+ */
+export const recomputeParentStatus = async (workingId: number): Promise<void> => {
   const subs = await prisma.subChecklistItem.findMany({
     where: { working_id: workingId },
-    select: { status: true },
+    select: { sub_id: true, parent_sub_id: true, item_kind: true, status: true },
   });
   if (subs.length === 0) return;
 
-  let status: WorkingItemStatus = 'Not Started';
-  if (subs.every((s) => s.status === REVIEWED_STATUS)) status = REVIEWED_STATUS;
-  else if (subs.every((s) => isDoneStatus(s.status)))
-    status = subs.some((s) => s.status === MODIFIED_SINCE_REVIEWED) ? MODIFIED_SINCE_REVIEWED : 'Completed';
-  else if (subs.every((s) => s.status === 'Not Started')) status = 'Not Started';
-  else if (subs.some((s) => s.status === 'In Progress' || isDoneStatus(s.status))) status = 'In Progress';
-  else status = 'Started';
+  const kids = new Map<number | null, typeof subs>();
+  subs.forEach((s) => {
+    if (!kids.has(s.parent_sub_id)) kids.set(s.parent_sub_id, []);
+    kids.get(s.parent_sub_id)!.push(s);
+  });
+  const leafStatuses = (parent: number | null): string[] =>
+    (kids.get(parent) || []).flatMap((s) => (s.item_kind === 'folder' ? leafStatuses(s.sub_id) : [s.status]));
 
+  for (const f of subs.filter((s) => s.item_kind === 'folder')) {
+    const st = deriveStatus(leafStatuses(f.sub_id));
+    if (st !== f.status) await prisma.subChecklistItem.update({ where: { sub_id: f.sub_id }, data: { status: st } });
+  }
+
+  const status = deriveStatus(leafStatuses(null));
   await prisma.workingItem.update({
     where: { working_id: workingId },
     data: { status, ...(isDoneStatus(status) ? { submitted_at: new Date() } : {}) },
@@ -241,8 +321,37 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
       return;
     }
 
+    const templates = await prisma.checklistFile.findMany({
+      where: { checklist_item_id: item.checklist_item_id },
+      select: { file_id: true, parent_id: true, kind: true, name: true, mime_type: true, view_key: true, file_size: true },
+    });
+    const fileBased = templates.length > 0;
+    const docsIn = new Map<number, number>();
+    templates.forEach((t) => t.kind === 'doc' && t.parent_id && docsIn.set(t.parent_id, (docsIn.get(t.parent_id) || 0) + 1));
+    const byId = new Map(templates.map((t) => [t.file_id, t]));
+    const sub_items = item.sub_items.map((s) => {
+      const t = s.template_id ? byId.get(s.template_id) : undefined;
+      return {
+        ...s,
+        has_workbook: !!s.workbook_key,
+        doc_count: s.item_kind === 'folder' && s.template_id ? docsIn.get(s.template_id) || 0 : 0,
+        template:
+          t && t.kind === 'excel'
+            ? { file_id: t.file_id, name: t.name, file_size: t.file_size, has_view: !!t.view_key }
+            : null,
+      };
+    });
     const { heading } = parseProcedurePoints(item.checklist_item.procedure);
-    res.json({ success: true, data: { ...item, heading } });
+    res.json({
+      success: true,
+      data: {
+        ...item,
+        sub_items,
+        heading: fileBased ? item.checklist_item.procedure : heading,
+        file_based: fileBased,
+        guided_doc_count: templates.filter((t) => t.kind === 'doc' && !t.parent_id).length,
+      },
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -265,14 +374,23 @@ export const addSubItem = async (req: AuthenticatedRequest, res: Response): Prom
     }
 
     await ensureSubItems(workingId);
+    const parentSubId = req.body.parent_sub_id ? parseInt(req.body.parent_sub_id, 10) : null;
+    if (parentSubId) {
+      const folder = await prisma.subChecklistItem.findUnique({ where: { sub_id: parentSubId } });
+      if (!folder || folder.working_id !== workingId || folder.item_kind !== 'folder') {
+        res.status(400).json({ error: 'That folder is not part of this checklist.' });
+        return;
+      }
+    }
     const max = await prisma.subChecklistItem.aggregate({
-      where: { working_id: workingId },
+      where: { working_id: workingId, parent_sub_id: parentSubId },
       _max: { sno: true },
     });
 
     const created = await prisma.subChecklistItem.create({
       data: {
         working_id: workingId,
+        parent_sub_id: parentSubId,
         sno: (max._max.sno || 0) + 1,
         description,
         assertion: cleanAssertion(req.body.assertion),
@@ -309,9 +427,9 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
     const data: any = {};
 
     if (description !== undefined) {
-      // Predefined (master checklist) points: only partners may edit them
-      if (existing.is_default && !canRemove(req.user?.role)) {
-        res.status(403).json({ error: 'Only a Partner can edit predefined checklist points.' });
+      // Predefined (master checklist) points: Partner, Admin and Manager levels may edit them
+      if (existing.is_default && !canEditPredefined(req.user?.role)) {
+        res.status(403).json({ error: 'Only a Partner, Admin or Manager can edit predefined checklist points.' });
         return;
       }
       const d = safeRichText(String(description));
@@ -327,8 +445,12 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
     if (observations_remarks !== undefined) data.observations_remarks = String(observations_remarks);
 
     if (status !== undefined) {
-      if (!STRICT_STATUSES.includes(status as WorkingItemStatus)) {
-        res.status(400).json({ error: `Status must be one of: ${STRICT_STATUSES.map(statusDisplay).join(', ')}` });
+      if (!SUB_ITEM_STATUSES.includes(status as WorkingItemStatus)) {
+        res.status(400).json({ error: `Status must be one of: ${SUB_ITEM_STATUSES.map(statusDisplay).join(', ')}` });
+        return;
+      }
+      if (existing.item_kind === 'folder') {
+        res.status(400).json({ error: "A folder's status follows the points inside it." });
         return;
       }
       if (status === REVIEWED_STATUS && !hasRole(req.user?.role, REVIEWER_ROLES)) {
@@ -390,13 +512,14 @@ export const reorderSubItems = async (req: AuthenticatedRequest, res: Response):
   try {
     const workingId = parseInt(req.params.id, 10);
     const order: number[] = Array.isArray(req.body.order) ? req.body.order.map((n: any) => parseInt(n, 10)) : [];
+    const parentSubId = req.body.parent_sub_id ? parseInt(req.body.parent_sub_id, 10) : null;
     const current = await prisma.subChecklistItem.findMany({
-      where: { working_id: workingId },
+      where: { working_id: workingId, parent_sub_id: parentSubId },
       select: { sub_id: true, sno: true },
     });
     const ids = new Set(current.map((c) => c.sub_id));
     if (order.length !== current.length || new Set(order).size !== order.length || !order.every((id) => ids.has(id))) {
-      res.status(400).json({ error: 'The new order must list every point of this checklist exactly once.' });
+      res.status(400).json({ error: 'The new order must list every point of this list exactly once.' });
       return;
     }
 
@@ -422,7 +545,6 @@ export const reorderSubItems = async (req: AuthenticatedRequest, res: Response):
 
 // Each action only moves points forward; it never undoes finished or reviewed work
 const BULK_FROM: Record<string, string[]> = {
-  [DRAFT_STATUS]: ['Not Started', 'Started'],
   Completed: ['Not Started', 'Started', 'In Progress'],
   [REVIEWED_STATUS]: ['Completed', MODIFIED_SINCE_REVIEWED],
 };
@@ -444,10 +566,10 @@ const checkBulkStatus = (req: AuthenticatedRequest, res: Response, status: strin
 const applyBulkStatus = async (workingId: number, status: string) => {
   await ensureSubItems(workingId);
   const result = await prisma.subChecklistItem.updateMany({
-    where: { working_id: workingId, status: { in: BULK_FROM[status] } },
+    where: { working_id: workingId, item_kind: { not: 'folder' }, status: { in: BULK_FROM[status] } },
     data: { status, ...(status === REVIEWED_STATUS ? { reviewed_at: new Date() } : {}) },
   });
-  const total = await prisma.subChecklistItem.count({ where: { working_id: workingId } });
+  const total = await prisma.subChecklistItem.count({ where: { working_id: workingId, item_kind: { not: 'folder' } } });
   await recomputeParentStatus(workingId);
   return { updated: result.count, total };
 };
@@ -507,6 +629,28 @@ export const bulkSetChecklistsStatus = async (req: AuthenticatedRequest, res: Re
   }
 };
 
+/** Ids of these points and everything nested under them. */
+export const subtreeIds = async (rootIds: number[]): Promise<number[]> => {
+  const all = [...rootIds];
+  let frontier = rootIds;
+  while (frontier.length) {
+    const kids = await prisma.subChecklistItem.findMany({ where: { parent_sub_id: { in: frontier } }, select: { sub_id: true } });
+    frontier = kids.map((k) => k.sub_id);
+    all.push(...frontier);
+  }
+  return all;
+};
+
+/** Stored files (attachments, saved workbooks) of points that are about to be deleted. */
+export const subtreeStorageKeys = async (rootIds: number[]): Promise<string[]> => {
+  const ids = await subtreeIds(rootIds);
+  const [atts, subs] = await Promise.all([
+    prisma.attachment.findMany({ where: { sub_id: { in: ids } }, select: { storage_key: true } }),
+    prisma.subChecklistItem.findMany({ where: { sub_id: { in: ids }, workbook_key: { not: null } }, select: { workbook_key: true } }),
+  ]);
+  return [...atts.map((a) => a.storage_key), ...subs.map((s) => s.workbook_key!)].filter(Boolean);
+};
+
 export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);
@@ -520,11 +664,13 @@ export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): P
       return;
     }
 
+    const storageKeys = await subtreeStorageKeys([subId]);
     await prisma.subChecklistItem.delete({ where: { sub_id: subId } });
+    await Promise.all(storageKeys.map((k) => storeDelete(k).catch(() => undefined)));
 
-    // Re-sequence S No.
+    // Re-sequence S No. of the list it was in
     const rest = await prisma.subChecklistItem.findMany({
-      where: { working_id: existing.working_id },
+      where: { working_id: existing.working_id, parent_sub_id: existing.parent_sub_id },
       orderBy: { sno: 'asc' },
       select: { sub_id: true, sno: true },
     });

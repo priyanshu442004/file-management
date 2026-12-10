@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScrollTable } from '../components/ScrollTable';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,9 +14,12 @@ import {
   isDoneStatus,
   AUDIT_ASSERTIONS,
   REVIEWED_STATUS,
-  DRAFT_STATUS,
   MODIFIED_SINCE_REVIEWED,
+  canEditPredefined,
+  compareWorkingItems,
 } from '@shared/types';
+import { ContextMenu, ConfirmDialog, MenuState, clipboard, useClipboard } from '../components/ContextMenu';
+import { GuidedDocsDialog } from '../components/GuidedDocs';
 import { RichTextEditor, RichTextView, looksLikeHtml, plainToHtml, sanitizeHtml, isBlankHtml, htmlToText } from '../components/RichText';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
@@ -46,7 +49,19 @@ import {
   Save,
   ShieldCheck,
   History,
+  Folder,
+  FolderOpen,
+  FileSpreadsheet,
+  BookOpenCheck,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  ExternalLink,
+  Home,
 } from 'lucide-react';
+
+// The spreadsheet grid is large: it only loads when a workbook is opened
+const ExcelView = lazy(() => import('../components/ExcelView'));
 
 /** Current status as a colour-coded pill. */
 const StatusPill: React.FC<{ value: string; large?: boolean }> = ({ value, large }) => {
@@ -80,7 +95,7 @@ const StatusSelect: React.FC<{ value: string; canReview: boolean; onChange: (v: 
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const style = STATUS_STYLE[value] || STATUS_STYLE['Not Started'];
-  const current = value === 'Started' ? DRAFT_STATUS : value;
+  const current = value;
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return;
@@ -650,13 +665,15 @@ const SubPointEditor: React.FC<{
   onSave: (data: Record<string, any>) => void;
   onAttachmentsChanged: () => void;
   onToast: (type: 'success' | 'error', message: string) => void;
-}> = ({ sub, canEditProcedure, canReview, isPartner, saving, onCancel, onSave, onAttachmentsChanged, onToast }) => {
+  onSwitchToExcel?: () => void;
+}> = ({ sub, canEditProcedure, canReview, isPartner, saving, onCancel, onSave, onAttachmentsChanged, onToast, onSwitchToExcel }) => {
   const startHtml = useMemo(() => toEditorHtml(sub.description || ''), [sub.sub_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [procHtml, setProcHtml] = useState(startHtml);
   const [assertions, setAssertions] = useState<string[]>(() => splitAssertions(sub.assertion));
   const [custom, setCustom] = useState('');
-  const currentStatus = sub.status === 'Started' ? DRAFT_STATUS : sub.status;
+  const currentStatus = sub.status;
   const [status, setStatus] = useState<string>(currentStatus);
+  const pointHeading = htmlToText(sub.description || '').replace(/\s+/g, ' ').trim() || `Point ${sub.sno}`;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel();
@@ -675,14 +692,13 @@ const SubPointEditor: React.FC<{
   const assertionValue = assertions.join(', ');
   const assertionChanged = assertionValue !== splitAssertions(sub.assertion).join(', ');
 
-  /** Save the edits. A point that is still "Not Started" when work is saved becomes Started (a draft). */
+  /** Save the edits (the status only changes when one is picked). */
   const save = (statusOverride?: string) => {
     if (canEditProcedure && !procedure) {
       onToast('error', 'Audit procedure text cannot be empty.');
       return;
     }
-    let next = statusOverride ?? status;
-    if (!statusOverride && next === 'Not Started' && currentStatus === 'Not Started' && (procChanged || assertionChanged)) next = DRAFT_STATUS;
+    const next = statusOverride ?? status;
     if (next === REVIEWED_STATUS && next !== currentStatus && !canReview) {
       onToast('error', 'Only reviewers (Senior and above) can mark a point as Reviewed.');
       return;
@@ -706,22 +722,36 @@ const SubPointEditor: React.FC<{
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Sub checklist point ${sub.sno}`}
+      aria-label={pointHeading}
       className="fixed inset-0 z-[90] bg-slate-50 flex flex-col overflow-hidden"
     >
       {/* Title bar: actions top right */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5 bg-gradient-to-r from-blue-900 via-slate-900 to-indigo-900 text-white">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/15">#{sub.sno}</span>
-          <h3 className="text-sm font-bold truncate">Sub Checklist Point</h3>
-          <StatusPill value={sub.status} />
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white/15 shrink-0">#{sub.sno}</span>
+          <h3 className="text-sm font-bold truncate min-w-0" title={pointHeading}>
+            {pointHeading}
+          </h3>
+          <span className="shrink-0">
+            <StatusPill value={sub.status} />
+          </span>
           {!sub.is_default && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/30 text-blue-100">
+            <span className="hidden lg:inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/30 text-blue-100">
               Added by {sub.creator?.name || 'user'}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex items-center gap-2 ml-auto shrink-0">
+          {onSwitchToExcel && (
+            <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
+              <span role="tab" aria-selected="true" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-blue-800 shadow-sm">
+                <FileText className="w-3.5 h-3.5" /> Word view
+              </span>
+              <button type="button" role="tab" aria-selected="false" onClick={onSwitchToExcel} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white/80 hover:text-white cursor-pointer">
+                <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
+              </button>
+            </div>
+          )}
           <button
             type="button"
             disabled={saving}
@@ -753,7 +783,7 @@ const SubPointEditor: React.FC<{
             <span>Audit Procedure</span>
             {!canEditProcedure && (
               <span className="inline-flex items-center gap-1 normal-case tracking-normal font-semibold text-slate-500">
-                <Lock className="w-3 h-3" /> Only a Partner can change this text
+                <Lock className="w-3 h-3" /> Only a Partner, Admin or Manager can change this text
               </span>
             )}
           </div>
@@ -870,13 +900,20 @@ export const SubChecklist: React.FC = () => {
   const { engagementId: engParam, workingId: wiParam } = useParams();
   const engagementId = Number(engParam);
   const workingId = Number(wiParam);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const highlightId = Number(searchParams.get('point')) || null;
+  const folderId = Number(searchParams.get('f')) || null;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const isReviewer = hasRole(user?.role, REVIEWER_ROLES);
-  const isPartner = canRemove(user?.role); // partners: remove anything, edit predefined points
+  const isPartner = canRemove(user?.role); // partners: remove anything
+  const canEditDefaults = canEditPredefined(user?.role); // partner / admin / manager: edit predefined points, cut & paste
+  const [excelId, setExcelId] = useState<number | null>(null);
+  const [showDocs, setShowDocs] = useState(false);
+  const [menu, setMenu] = useState<MenuState>(null);
+  const [confirmMenuDelete, setConfirmMenuDelete] = useState<any | null>(null);
+  const clip = useClipboard();
 
   const [newPoint, setNewPoint] = useState('');
   const [largeView, setLargeView] = useState(false);
@@ -908,14 +945,7 @@ export const SubChecklist: React.FC = () => {
     staleTime: 60 * 1000,
   });
 
-  const ordered = useMemo(() => {
-    const key = (r: string) => r.split('.').map((n) => Number(n) || 0);
-    return [...(siblings || [])].sort((a, b) => {
-      const x = key(a.checklist_item.item_ref);
-      const y = key(b.checklist_item.item_ref);
-      return x[0] - y[0] || (x[1] || 0) - (y[1] || 0) || a.working_id - b.working_id;
-    });
-  }, [siblings]);
+  const ordered = useMemo(() => [...(siblings || [])].sort(compareWorkingItems), [siblings]);
   const pos = ordered.findIndex((w) => w.working_id === workingId);
   const prev = pos > 0 ? ordered[pos - 1] : null;
   const next = pos >= 0 && pos < ordered.length - 1 ? ordered[pos + 1] : null;
@@ -955,7 +985,7 @@ export const SubChecklist: React.FC = () => {
 
   const addMutation = useMutation({
     mutationFn: async (description: string) =>
-      (await api.post(`/working-items/${workingId}/sub-items`, { description })).data,
+      (await api.post(`/working-items/${workingId}/sub-items`, { description, parent_sub_id: folderId })).data,
     onSuccess: (res) => {
       // Put the new row in the table immediately instead of waiting for the refetch
       const created = res?.data;
@@ -983,12 +1013,14 @@ export const SubChecklist: React.FC = () => {
   });
 
   const reorderMutation = useMutation({
-    mutationFn: async (order: number[]) => (await api.put(`/working-items/${workingId}/sub-items/order`, { order })).data,
+    mutationFn: async (order: number[]) =>
+      (await api.put(`/working-items/${workingId}/sub-items/order`, { order, parent_sub_id: folderId })).data,
     onMutate: (order: number[]) =>
       queryClient.setQueryData(detailKey, (old: any) => {
         if (!old) return old;
-        const byId = new Map(old.sub_items.map((x: any) => [x.sub_id, x]));
-        return { ...old, sub_items: order.map((id, i) => ({ ...(byId.get(id) as any), sno: i + 1 })) };
+        const pos = new Map(order.map((id, i) => [id, i + 1]));
+        const items = old.sub_items.map((x: any) => (pos.has(x.sub_id) ? { ...x, sno: pos.get(x.sub_id) } : x));
+        return { ...old, sub_items: [...items].sort((a: any, b: any) => a.sno - b.sno) };
       }),
     onSuccess: () => {
       invalidate();
@@ -1000,7 +1032,144 @@ export const SubChecklist: React.FC = () => {
     },
   });
 
-  const subItems: any[] = detail?.sub_items || [];
+  const allItems: any[] = detail?.sub_items || [];
+  // The list on screen: the top level, or the folder being browsed
+  const subItems: any[] = useMemo(
+    () => allItems.filter((x) => (x.parent_sub_id ?? null) === folderId).sort((a, b) => a.sno - b.sno),
+    [allItems, folderId]
+  );
+  const itemById = useMemo(() => new Map(allItems.map((x) => [x.sub_id, x])), [allItems]);
+  const currentFolder = folderId ? itemById.get(folderId) : null;
+  const trail: any[] = [];
+  for (let f = currentFolder; f; f = f.parent_sub_id ? itemById.get(f.parent_sub_id) : null) trail.unshift(f);
+  const openFolder = (id: number | null) => {
+    const next = new URLSearchParams();
+    if (id) next.set('f', String(id));
+    setSearchParams(next);
+  };
+  const childCount = (id: number) => allItems.filter((x) => x.parent_sub_id === id).length;
+
+  // ---------------- Right-click: cut / copy / paste / delete ----------------
+  const pasteMutation = useMutation({
+    mutationFn: async (p: { after?: number | null; parent: number | null }) =>
+      (
+        await api.post('/sub-items/paste', {
+          mode: clip!.mode,
+          source_sub_id: clip!.id,
+          target_working_id: workingId,
+          target_parent_sub_id: p.parent,
+          after_sub_id: p.after || null,
+        })
+      ).data,
+    onSuccess: () => {
+      const moved = clip?.mode === 'cut';
+      if (moved) clipboard.set(null);
+      queryClient.invalidateQueries({ queryKey: ['workingItemDetail'] });
+      queryClient.invalidateQueries({ queryKey: ['workingItems'] });
+      queryClient.invalidateQueries({ queryKey: ['engagements'] });
+      setToast({ type: 'success', message: moved ? 'Moved.' : 'Pasted.' });
+    },
+    onError: onErr,
+  });
+  const pasteState = (into: number | null): { disabled: boolean; reason?: string; hint?: string } => {
+    if (!clip) return { disabled: true, reason: 'Copy or cut a point first' };
+    if (clip.kind !== 'point') return { disabled: true, reason: 'The clipboard holds a whole checklist: paste it in the checklist list' };
+    if (clip.mode === 'cut' && !canEditDefaults) return { disabled: true, reason: 'Only a Partner, Admin or Manager can move points' };
+    if (clip.mode === 'cut' && into !== null) {
+      for (let f: any = itemById.get(into); f; f = f.parent_sub_id ? itemById.get(f.parent_sub_id) : null) {
+        if (f.sub_id === clip.id) return { disabled: true, reason: 'A folder cannot be pasted inside itself' };
+      }
+    }
+    return { disabled: false, hint: `${clip.mode === 'cut' ? 'Move' : 'Copy'}: ${clip.label}` };
+  };
+  const pointLabel = (x: any) => `#${x.sno} ${htmlToText(x.description || '').replace(/\s+/g, ' ').trim()}`.slice(0, 80);
+  const openItem = (x: any) => {
+    if (x.item_kind === 'folder') openFolder(x.sub_id);
+    else if (x.item_kind === 'excel') setExcelId(x.sub_id);
+    else setEditingId(x.sub_id);
+  };
+  const rowMenu = (e: React.MouseEvent, x: any) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const below = pasteState(folderId);
+    const inside = pasteState(x.sub_id);
+    const put = (mode: 'copy' | 'cut') => {
+      clipboard.set({ kind: 'point', mode, id: x.sub_id, label: pointLabel(x), engagementId, workingId, isFolder: x.item_kind === 'folder' });
+      setToast({
+        type: 'success',
+        message: mode === 'cut' ? 'Cut — right-click where it should go and choose Paste.' : x.item_kind === 'folder' ? 'Folder copied with everything in it.' : 'Copied.',
+      });
+    };
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: pointLabel(x),
+      items: [
+        {
+          label: x.item_kind === 'folder' ? 'Open folder' : x.item_kind === 'excel' ? 'Open in Excel view' : 'Open',
+          icon: x.item_kind === 'folder' ? FolderOpen : x.item_kind === 'excel' ? FileSpreadsheet : ExternalLink,
+          onSelect: () => openItem(x),
+        },
+        ...(x.item_kind === 'excel' ? [{ label: 'Open in Word view', icon: FileText, onSelect: () => setEditingId(x.sub_id) }] : []),
+        { divider: true as const },
+        {
+          label: 'Cut',
+          icon: Scissors,
+          disabled: !canEditDefaults,
+          disabledReason: 'Only a Partner, Admin or Manager can move points',
+          onSelect: () => put('cut'),
+        },
+        { label: 'Copy', icon: Copy, onSelect: () => put('copy') },
+        {
+          label: 'Paste below',
+          icon: ClipboardPaste,
+          disabled: below.disabled || (clip?.mode === 'cut' && clip.id === x.sub_id),
+          disabledReason: below.reason || 'Pick another row to move it to',
+          hint: below.hint,
+          onSelect: () => pasteMutation.mutate({ after: x.sub_id, parent: folderId }),
+        },
+        ...(x.item_kind === 'folder'
+          ? [
+              {
+                label: 'Paste inside this folder',
+                icon: ClipboardPaste,
+                disabled: inside.disabled || (clip?.mode === 'cut' && clip.id === x.sub_id),
+                disabledReason: inside.reason || 'A folder cannot be pasted inside itself',
+                onSelect: () => pasteMutation.mutate({ parent: x.sub_id }),
+              },
+            ]
+          : []),
+        { divider: true as const },
+        {
+          label: 'Delete',
+          icon: Trash2,
+          danger: true,
+          disabled: !isPartner,
+          disabledReason: 'Only a Partner can delete points',
+          onSelect: () => setConfirmMenuDelete(x),
+        },
+      ],
+    });
+  };
+  const listMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const ps = pasteState(folderId);
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: currentFolder ? currentFolder.description : 'Sub Check List',
+      items: [
+        {
+          label: 'Paste at end of this list',
+          icon: ClipboardPaste,
+          disabled: ps.disabled,
+          disabledReason: ps.reason,
+          hint: ps.hint,
+          onSelect: () => pasteMutation.mutate({ parent: folderId }),
+        },
+      ],
+    });
+  };
 
   const moveTo = (fromId: number, toId: number) => {
     if (fromId === toId) return;
@@ -1065,6 +1234,19 @@ export const SubChecklist: React.FC = () => {
     window.addEventListener('pointercancel', onCancel);
   };
 
+  // A link to a point inside a folder opens that folder first
+  useEffect(() => {
+    if (!highlightId) return;
+    const target = itemById.get(highlightId);
+    if (target && (target.parent_sub_id ?? null) !== folderId) {
+      const next = new URLSearchParams(searchParams);
+      if (target.parent_sub_id) next.set('f', String(target.parent_sub_id));
+      else next.delete('f');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlightId, itemById]);
+
   // Scroll to & highlight the row a copied link points to
   useEffect(() => {
     if (!highlightId || subItems.length === 0 || scrolledRef.current === highlightId) return;
@@ -1078,9 +1260,10 @@ export const SubChecklist: React.FC = () => {
   // Reset local edit state when moving between checklists
   useEffect(() => {
     setEditingId(null);
+    setExcelId(null);
     setNewPoint('');
     scrolledRef.current = null;
-  }, [workingId]);
+  }, [workingId, folderId]);
 
   if (isError) {
     return (
@@ -1102,11 +1285,13 @@ export const SubChecklist: React.FC = () => {
   }
 
   const ci = detail.checklist_item;
-  const done = subItems.filter((s) => isDoneStatus(s.status)).length;
-  const reviewed = subItems.filter((s) => s.status === REVIEWED_STATUS).length;
-  const modified = subItems.filter((s) => s.status === MODIFIED_SINCE_REVIEWED).length;
+  // Progress counts every point / workbook of the checklist (folders only group them)
+  const leaves = allItems.filter((s) => s.item_kind !== 'folder');
+  const done = leaves.filter((s) => isDoneStatus(s.status)).length;
+  const reviewed = leaves.filter((s) => s.status === REVIEWED_STATUS).length;
+  const modified = leaves.filter((s) => s.status === MODIFIED_SINCE_REVIEWED).length;
   const heading = detail.heading || procedureHeading(ci.procedure);
-  const queries = subItems.filter((s) => s.query_comment && !isBlankHtml(s.query_comment)).length;
+  const queries = allItems.filter((s) => s.query_comment && !isBlankHtml(s.query_comment)).length;
 
   // Everyone chosen for the engagement in "Launch Audit Engagement" (multi-select)
   const team: any[] = detail.engagement?.team_members || [];
@@ -1119,7 +1304,7 @@ export const SubChecklist: React.FC = () => {
   const performedBy = namesFor(['Performer', 'Performed By'], detail.performer?.name);
   const reviewedBy = namesFor(['Reviewer', 'Reviewed By'], detail.reviewer?.name) || 'Unassigned';
 
-  const canEditDesc = (s: any) => !s.is_default || isPartner;
+  const canEditDesc = (s: any) => !s.is_default || canEditDefaults;
 
   const renderTable = (large: boolean) => (
     <table className={`w-full table-fixed text-left border-collapse ${large ? 'text-sm min-w-[1100px]' : 'text-xs min-w-[900px]'}`}>
@@ -1132,7 +1317,7 @@ export const SubChecklist: React.FC = () => {
         <col className={large ? 'w-48' : 'w-36'} />
         <col className="w-[15%]" />
         <col className="w-[15%]" />
-        <col className={large ? 'w-40' : 'w-32'} />
+        <col className={large ? 'w-40' : 'w-36'} />
         {!large && <col className="w-11" />}
         {!large && <col className="w-11" />}
       </colgroup>
@@ -1164,7 +1349,10 @@ export const SubChecklist: React.FC = () => {
               key={s.sub_id}
               id={large ? undefined : `point-${s.sub_id}`}
               data-sub-id={large ? undefined : s.sub_id}
+              onContextMenu={large ? undefined : (e) => rowMenu(e, s)}
               className={`align-top transition ${dragId === s.sub_id ? 'opacity-40' : ''} ${
+                clip?.kind === 'point' && clip.mode === 'cut' && clip.id === s.sub_id ? 'opacity-50 outline outline-2 outline-dashed outline-blue-400 -outline-offset-2' : ''
+              } ${
                 isDragTarget ? 'outline outline-2 outline-blue-400 -outline-offset-2' : ''
               } ${
                 highlighted
@@ -1204,13 +1392,44 @@ export const SubChecklist: React.FC = () => {
               {/* Audit procedure text (may carry formatting from the editor) */}
               <td
                 className={`py-3 px-2 break-words ${large ? '' : 'cursor-pointer hover:bg-blue-50/60'}`}
-                title={large ? undefined : 'Click to open this point'}
-                onClick={large ? undefined : () => setEditingId(s.sub_id)}
+                title={
+                  large ? undefined : s.item_kind === 'folder' ? 'Open this folder' : s.item_kind === 'excel' ? 'Open in Excel view' : 'Click to open this point'
+                }
+                onClick={large ? undefined : () => openItem(s)}
               >
                 <div className="space-y-1">
+                  {s.item_kind === 'folder' ? (
+                    <div className="flex items-start gap-2">
+                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                        <Folder className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className={`text-slate-900 font-semibold leading-snug ${large ? 'text-sm' : ''}`}>{s.description}</div>
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          Folder · {childCount(s.sub_id)} {childCount(s.sub_id) === 1 ? 'item' : 'items'}
+                          {s.doc_count ? ` · ${s.doc_count} guided procedure${s.doc_count === 1 ? '' : 's'}` : ''}
+                          {!large && ' — click to open'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : s.item_kind === 'excel' ? (
+                    <div className="flex items-start gap-2">
+                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                        <FileSpreadsheet className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className={`text-slate-900 font-medium leading-snug ${large ? 'text-sm' : ''}`}>{s.description}</div>
+                        <div className="text-[10px] font-semibold text-emerald-700">
+                          Excel workbook{s.has_workbook ? ' · saved copy' : ''}
+                          {!large && ' — click to open'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
                   <div className={`text-slate-900 font-medium leading-relaxed ${large ? 'text-sm' : ''}`}>
                     <RichTextView value={s.description || ''} />
                   </div>
+                  )}
                   {!large && !s.is_default && (
                     <span className="inline-flex items-center gap-2 text-[10px] font-semibold text-blue-700">Added by {s.creator?.name || 'user'}</span>
                   )}
@@ -1293,12 +1512,18 @@ export const SubChecklist: React.FC = () => {
 
               {/* Status */}
               <td className="py-3 px-2">
-                <StatusSelect
-                  value={s.status}
-                  large={large}
-                  canReview={isReviewer}
-                  onChange={(st) => updateMutation.mutate({ subId: s.sub_id, data: { status: st } })}
-                />
+                {s.item_kind === 'folder' ? (
+                  <span title="A folder's status follows the items inside it">
+                    <StatusPill value={s.status} large={large} />
+                  </span>
+                ) : (
+                  <StatusSelect
+                    value={s.status}
+                    large={large}
+                    canReview={isReviewer}
+                    onChange={(st) => updateMutation.mutate({ subId: s.sub_id, data: { status: st } })}
+                  />
+                )}
               </td>
 
               {!large && (
@@ -1427,7 +1652,7 @@ export const SubChecklist: React.FC = () => {
             <div className="md:w-80 shrink-0 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-700">
-                  {done} of {subItems.length} {subItems.length === 1 ? 'point' : 'points'} done · {reviewed} reviewed
+                  {done} of {leaves.length} {leaves.length === 1 ? (detail.file_based ? 'item' : 'point') : detail.file_based ? 'items' : 'points'} done · {reviewed} reviewed
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
                   <MessageSquareText className="w-3 h-3" /> {queries} {queries === 1 ? 'query' : 'queries'}
@@ -1436,7 +1661,7 @@ export const SubChecklist: React.FC = () => {
               <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-emerald-500 transition-all"
-                  style={{ width: `${subItems.length ? Math.round((done / subItems.length) * 100) : 0}%` }}
+                  style={{ width: `${leaves.length ? Math.round((done / leaves.length) * 100) : 0}%` }}
                 />
               </div>
               {modified > 0 && (
@@ -1467,10 +1692,51 @@ export const SubChecklist: React.FC = () => {
       {/* Sub Check List */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-slate-900">Sub Check List</h2>
+          <div className="min-w-0 flex flex-wrap items-center gap-1 text-sm">
+            {trail.length === 0 ? (
+              <h2 className="font-bold text-slate-900">Sub Check List</h2>
+            ) : (
+              <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 min-w-0">
+                <button type="button" onClick={() => openFolder(null)} className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer">
+                  <Home className="w-3.5 h-3.5" /> Sub Check List
+                </button>
+                {trail.map((f, i) => (
+                  <React.Fragment key={f.sub_id}>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    {i === trail.length - 1 ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-900 truncate max-w-[22rem]" title={f.description}>
+                        <FolderOpen className="w-4 h-4 text-amber-600 shrink-0" /> {f.description}
+                      </span>
+                    ) : (
+                      <button type="button" onClick={() => openFolder(f.sub_id)} className="font-semibold text-blue-700 hover:underline truncate max-w-[14rem] cursor-pointer" title={f.description}>
+                        {f.description}
+                      </button>
+                    )}
+                  </React.Fragment>
+                ))}
+              </nav>
+            )}
+          </div>
+          {detail.file_based && (
+            <button
+              type="button"
+              onClick={() => setShowDocs(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
+            >
+              <BookOpenCheck className="w-4 h-4" /> Guided Audit Procedures
+            </button>
+          )}
         </div>
 
-        <ScrollTable>{renderTable(false)}</ScrollTable>
+        <div onContextMenu={listMenu}>
+          {subItems.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              {currentFolder ? 'This folder is empty.' : 'No points yet.'} Add one below{clip?.kind === 'point' ? ', or right-click here to paste' : ''}.
+            </div>
+          ) : (
+            <ScrollTable>{renderTable(false)}</ScrollTable>
+          )}
+        </div>
 
         {/* Add new point */}
         <form
@@ -1484,7 +1750,7 @@ export const SubChecklist: React.FC = () => {
             type="text"
             value={newPoint}
             onChange={(e) => setNewPoint(e.target.value)}
-            placeholder="Add a new audit procedure..."
+            placeholder={currentFolder ? `Add a new audit procedure to ${currentFolder.description}...` : 'Add a new audit procedure...'}
             className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
           />
           <button
@@ -1532,9 +1798,83 @@ export const SubChecklist: React.FC = () => {
               }
               onAttachmentsChanged={invalidate}
               onToast={(type, message) => setToast({ type, message })}
+              onSwitchToExcel={
+                sub.item_kind === 'excel'
+                  ? () => {
+                      setEditingId(null);
+                      setExcelId(sub.sub_id);
+                    }
+                  : undefined
+              }
             />
           );
         })()}
+
+      {/* Excel view of a workbook point */}
+      {excelId !== null &&
+        (() => {
+          const sub = allItems.find((x) => x.sub_id === excelId);
+          if (!sub) return null;
+          return (
+            <Suspense
+              fallback={createPortal(
+                <div className="fixed inset-0 z-[90] bg-white flex items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-5 h-5 animate-spin text-emerald-600" /> Opening Excel view...
+                </div>,
+                document.body
+              )}
+            >
+              <ExcelView
+                key={sub.sub_id}
+                sub={sub}
+                onClose={() => setExcelId(null)}
+                onSwitchToWord={() => {
+                  setExcelId(null);
+                  setEditingId(sub.sub_id);
+                }}
+                onSaved={() => invalidate()}
+                onToast={(type, message) => setToast({ type, message })}
+              />
+            </Suspense>
+          );
+        })()}
+
+      {showDocs && (
+        <GuidedDocsDialog
+          workingId={workingId}
+          folderId={folderId}
+          folderName={currentFolder?.description}
+          onClose={() => setShowDocs(false)}
+        />
+      )}
+
+      <ContextMenu menu={menu} onClose={() => setMenu(null)} busy={pasteMutation.isPending} />
+      <ConfirmDialog
+        open={!!confirmMenuDelete}
+        title={confirmMenuDelete?.item_kind === 'folder' ? 'Delete this folder?' : 'Delete this point?'}
+        message={
+          confirmMenuDelete && (
+            <>
+              <strong>{pointLabel(confirmMenuDelete)}</strong>
+              {confirmMenuDelete.item_kind === 'folder' ? ' and everything inside it' : ''} will be removed with its attachments
+              {confirmMenuDelete.item_kind !== 'point' ? ' and saved workbook' : ''}. This cannot be undone.
+            </>
+          )
+        }
+        confirmLabel="Delete"
+        danger
+        busy={deleteMutation.isPending}
+        onCancel={() => setConfirmMenuDelete(null)}
+        onConfirm={() =>
+          confirmMenuDelete &&
+          deleteMutation.mutate(confirmMenuDelete.sub_id, {
+            onSuccess: () => {
+              if (clip?.kind === 'point' && clip.id === confirmMenuDelete.sub_id) clipboard.set(null);
+              setConfirmMenuDelete(null);
+            },
+          })
+        }
+      />
 
       {/* Large view overlay */}
       {largeView && (

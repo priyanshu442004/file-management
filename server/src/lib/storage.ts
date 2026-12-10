@@ -5,7 +5,10 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
+  CopyObjectCommand,
 } from '@aws-sdk/client-s3';
+import fs from 'fs';
+import path from 'path';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { get as vercelGet, head as vercelHead, del as vercelDel } from '@vercel/blob';
 
@@ -102,3 +105,52 @@ export const streamToBuffer = async (stream: Readable): Promise<Buffer> => {
   for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return Buffer.concat(chunks);
 };
+
+// ---------------------------------------------------------------------------
+// Keyed object store used by the checklist library and saved workbooks: Spaces in production,
+// a local folder in development (so the dev server works without Spaces keys).
+// ---------------------------------------------------------------------------
+
+const LOCAL_OBJECT_DIR = path.resolve(__dirname, '../../storage/objects');
+const localPath = (key: string) => {
+  const p = path.resolve(LOCAL_OBJECT_DIR, key);
+  if (!p.startsWith(LOCAL_OBJECT_DIR)) throw new Error('Invalid storage key.');
+  return p;
+};
+
+export async function storePut(key: string, body: Buffer, contentType?: string): Promise<void> {
+  if (SPACES_ENABLED) return putObject(key, body, contentType);
+  const p = localPath(key);
+  await fs.promises.mkdir(path.dirname(p), { recursive: true });
+  await fs.promises.writeFile(p, body);
+}
+
+export async function storeGet(key: string): Promise<StoredObject | null> {
+  if (SPACES_ENABLED) return getObject(key);
+  const p = localPath(key);
+  if (!fs.existsSync(p)) return null;
+  return { stream: fs.createReadStream(p), size: fs.statSync(p).size };
+}
+
+export async function storeDelete(key: string): Promise<void> {
+  if (SPACES_ENABLED) return deleteObject(key);
+  await fs.promises.rm(localPath(key), { force: true });
+}
+
+/** Server-side copy (no download / upload through the app). */
+export async function storeCopy(fromKey: string, toKey: string): Promise<void> {
+  if (SPACES_ENABLED) {
+    await s3().send(
+      new CopyObjectCommand({
+        Bucket: SPACES_BUCKET,
+        Key: toKey,
+        CopySource: `${SPACES_BUCKET}/${encodeURI(fromKey)}`,
+        ACL: 'private',
+      })
+    );
+    return;
+  }
+  const to = localPath(toKey);
+  await fs.promises.mkdir(path.dirname(to), { recursive: true });
+  await fs.promises.copyFile(localPath(fromKey), to);
+}

@@ -1,18 +1,28 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { Layout } from './components/layout/Layout';
 import { Login } from './pages/Login';
-import { ResetPassword } from './pages/ResetPassword';
-import { Dashboard } from './pages/Dashboard';
-import { Clients } from './pages/Clients';
-import { Engagements } from './pages/Engagements';
-import { EngagementChecklist } from './pages/EngagementChecklist';
-import { SubChecklist } from './pages/SubChecklist';
-import { WorkingPapers } from './pages/WorkingPapers';
-import { Staff } from './pages/Staff';
-import { AuditTrail } from './pages/AuditTrail';
-import { Settings } from './pages/Settings';
+
+// Pages load on demand, so the first visit only downloads the shell and the page being opened
+const named = <K extends string>(loader: () => Promise<Record<K, React.ComponentType<any>>>, name: K) =>
+  lazy(() => loader().then((m) => ({ default: m[name] })));
+export const pageLoaders = {
+  dashboard: () => import('./pages/Dashboard'),
+  engagements: () => import('./pages/Engagements'),
+  checklist: () => import('./pages/EngagementChecklist'),
+  subChecklist: () => import('./pages/SubChecklist'),
+};
+const ResetPassword = named(() => import('./pages/ResetPassword'), 'ResetPassword');
+const Dashboard = named(pageLoaders.dashboard, 'Dashboard');
+const Clients = named(() => import('./pages/Clients'), 'Clients');
+const Engagements = named(pageLoaders.engagements, 'Engagements');
+const EngagementChecklist = named(pageLoaders.checklist, 'EngagementChecklist');
+const SubChecklist = named(pageLoaders.subChecklist, 'SubChecklist');
+const WorkingPapers = named(() => import('./pages/WorkingPapers'), 'WorkingPapers');
+const Staff = named(() => import('./pages/Staff'), 'Staff');
+const AuditTrail = named(() => import('./pages/AuditTrail'), 'AuditTrail');
+const Settings = named(() => import('./pages/Settings'), 'Settings');
 import {
   UserRole,
   ALL_ROLES,

@@ -61,6 +61,17 @@ import {
 import { getDashboardMetrics } from '../controllers/dashboard.controller';
 import { listAuditTrail } from '../controllers/audit-trail.controller';
 import { getWorkspaceSettings, updateWorkspaceSettings } from '../controllers/settings.controller';
+import {
+  importStatutoryLibrary,
+  getStatutoryLibrary,
+  getChecklistFile,
+  listGuidedDocs,
+  getWorkbook,
+  saveWorkbook,
+} from '../controllers/checklist-files.controller';
+import { pasteSubItem, pasteWorkingItem, deleteWorkingItem } from '../controllers/clipboard.controller';
+import express from 'express';
+import multer from 'multer';
 import { authenticateToken, requireRole } from '../middleware/auth';
 import { upload } from '../middleware/upload';
 import {
@@ -71,6 +82,8 @@ import {
   STAFF_MANAGER_ROLES,
   AUDIT_TRAIL_ROLES,
   REMOVE_ROLES,
+  EDIT_PREDEFINED_ROLES,
+  LIBRARY_ROLES,
 } from '../../../shared/types';
 
 const router = Router();
@@ -125,6 +138,9 @@ router.post('/engagements/:id/signoff', authenticateToken, requireRole(PARTNER_R
 
 // --- Checklist rows (working items) ---
 router.get('/working-items/engagement/:engagementId', authenticateToken, listWorkingItems);
+router.post('/working-items/paste', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), pasteWorkingItem);
+router.delete('/working-items/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteWorkingItem);
+router.get('/working-items/:id/guided-docs', authenticateToken, listGuidedDocs);
 router.get('/working-items/:id/detail', authenticateToken, getWorkingItemDetail);
 router.put('/working-items/:id', authenticateToken, requireRole(ALL_ROLES), updateWorkingItem);
 router.post('/working-items/:id/submit', authenticateToken, requireRole(ALL_ROLES), submitWorkingItem);
@@ -135,7 +151,22 @@ router.post('/working-items/:id/sub-items', authenticateToken, requireRole(ALL_R
 router.put('/working-items/:id/sub-items/order', authenticateToken, requireRole(ALL_ROLES), reorderSubItems);
 router.put('/working-items/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetChecklistsStatus);
 router.put('/working-items/:id/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetSubItemStatus);
+router.post('/sub-items/paste', authenticateToken, requireRole(ALL_ROLES), pasteSubItem);
 router.put('/sub-items/:subId', authenticateToken, requireRole(ALL_ROLES), updateSubItem);
+router.get('/sub-items/:subId/workbook', authenticateToken, requireRole(ALL_ROLES), getWorkbook);
+router.put(
+  '/sub-items/:subId/workbook',
+  authenticateToken,
+  requireRole(ALL_ROLES),
+  express.raw({ type: '*/*', limit: '60mb' }),
+  saveWorkbook
+);
+
+// --- Statutory checklist library (BGJC folder): folders, Excel workbooks, Guided Audit Procedures ---
+const libraryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 150 * 1024 * 1024 } });
+router.get('/library/statutory', authenticateToken, getStatutoryLibrary);
+router.post('/library/statutory/import', authenticateToken, requireRole(LIBRARY_ROLES), libraryUpload.single('file'), importStatutoryLibrary);
+router.get('/checklist-files/:fileId/file', authenticateToken, getChecklistFile);
 router.delete('/sub-items/:subId', authenticateToken, requireRole(REMOVE_ROLES), deleteSubItem);
 router.post('/sub-items/:subId/attachments', authenticateToken, requireRole(ALL_ROLES), upload.single('file'), uploadSubItemAttachment);
 router.post('/sub-items/:subId/attachments/token', authenticateToken, requireRole(ALL_ROLES), requestSubItemUploadToken);

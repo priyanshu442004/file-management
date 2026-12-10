@@ -89,15 +89,16 @@ model AuditType {
 }
 
 model ChecklistItem {
-  checklist_item_id    Int           @id @default(autoincrement())
+  checklist_item_id    Int             @id @default(autoincrement())
   audit_type_id        Int
   item_ref             String
   phase_category       String
   procedure            String
   accounting_reference String
-  created_at           DateTime      @default(now())
-  audit_type           AuditType     @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Cascade)
+  created_at           DateTime        @default(now())
+  audit_type           AuditType       @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Cascade)
   working_items        WorkingItem[]
+  files                ChecklistFile[]
 
   @@map("checklist_items")
 }
@@ -153,6 +154,8 @@ model WorkingItem {
   submitted_at                  DateTime?
   created_at                    DateTime                @default(now())
   updated_at                    DateTime                @updatedAt
+  sort_index                    Float? // explicit order once rows were pasted / moved
+  display_category              String? // category a pasted / moved row shows under
   attachments                   Attachment[]
   reviews                       WorkingItemReview[]
   submissions                   WorkingItemSubmission[]
@@ -306,12 +309,12 @@ model StaffProfile {
 // Sub-checklist points of a working item (engagement-level checklist row).
 // is_default = point parsed from the master checklist procedure (cannot be modified or removed).
 model SubChecklistItem {
-  sub_id               Int          @id @default(autoincrement())
+  sub_id               Int                @id @default(autoincrement())
   working_id           Int
   sno                  Int
   description          String
-  is_default           Boolean      @default(false)
-  status               String       @default("Not Started")
+  is_default           Boolean            @default(false)
+  status               String             @default("Not Started")
   assertion            String? // comma-separated audit assertions (Existence, Completeness, ...)
   reviewed_at          DateTime? // last time the point was marked Reviewed
   working_paper_ref    String?
@@ -320,15 +323,51 @@ model SubChecklistItem {
   query_by             Int?
   query_at             DateTime?
   created_by           Int?
-  created_at           DateTime     @default(now())
-  updated_at           DateTime     @updatedAt
-  working_item         WorkingItem  @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
-  creator              User?        @relation("SubItemCreator", fields: [created_by], references: [user_id], onDelete: SetNull)
-  query_user           User?        @relation("SubItemQueryBy", fields: [query_by], references: [user_id], onDelete: SetNull)
+  created_at           DateTime           @default(now())
+  updated_at           DateTime           @updatedAt
+  // File-based checklists: 'point' (text), 'excel' (workbook) or 'folder' (opens a nested sub checklist)
+  parent_sub_id        Int?
+  item_kind            String             @default("point")
+  template_id          Int? // checklist_files row the point was created from
+  workbook_key         String? // saved working copy of the workbook (gzipped sheet JSON in storage)
+  workbook_updated_at  DateTime?
+  workbook_updated_by  Int?
+  parent               SubChecklistItem?  @relation("SubItemTree", fields: [parent_sub_id], references: [sub_id], onDelete: Cascade)
+  children             SubChecklistItem[] @relation("SubItemTree")
+  working_item         WorkingItem        @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  creator              User?              @relation("SubItemCreator", fields: [created_by], references: [user_id], onDelete: SetNull)
+  query_user           User?              @relation("SubItemQueryBy", fields: [query_by], references: [user_id], onDelete: SetNull)
   attachments          Attachment[]
 
   @@index([working_id])
+  @@index([parent_sub_id])
   @@map("sub_checklist_items")
+}
+
+// Master files of a file-based checklist row (Statutory Audit / BGJC library), stored in Spaces.
+// kind: 'folder' | 'excel' | 'doc'. Excel files become sub checklist points; Word files are the
+// row's Guided Audit Procedures. view_key: browser-friendly copy (PDF of a Word file, .xlsx of an .xls).
+model ChecklistFile {
+  file_id           Int             @id @default(autoincrement())
+  checklist_item_id Int
+  parent_id         Int?
+  kind              String
+  name              String
+  path              String
+  sort              Int             @default(0)
+  storage_key       String?
+  view_key          String?
+  view_mime         String?
+  mime_type         String?
+  file_size         Int?
+  created_at        DateTime        @default(now())
+  checklist_item    ChecklistItem   @relation(fields: [checklist_item_id], references: [checklist_item_id], onDelete: Cascade)
+  parent            ChecklistFile?  @relation("FileTree", fields: [parent_id], references: [file_id], onDelete: Cascade)
+  children          ChecklistFile[] @relation("FileTree")
+
+  @@index([checklist_item_id])
+  @@index([parent_id])
+  @@map("checklist_files")
 }
 
 // Client-wise documents: registration certificates (AOA / MOA / Others) and

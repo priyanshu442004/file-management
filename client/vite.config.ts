@@ -11,6 +11,20 @@ export default defineConfig({
       '@shared': path.resolve(__dirname, '../shared')
     }
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Stable vendor chunks: cached across deploys, and charts / spreadsheet code only load where used
+        manualChunks: (id) => {
+          if (!id.includes('node_modules')) return undefined;
+          if (/node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler|@remix-run[\\/][^\\/]+)[\\/]/.test(id)) return 'react';
+          if (/node_modules[\\/](@tanstack[\\/][^\\/]+|axios)[\\/]/.test(id)) return 'data';
+          return undefined;
+        },
+      },
+    },
+    chunkSizeWarningLimit: 3000,
+  },
   server: {
     port: 3000,
     proxy: {

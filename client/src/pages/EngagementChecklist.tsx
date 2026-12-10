@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { ORIGINAL_EXCEL_CATEGORIES, MANAGEMENT_ROLES, REVIEWER_ROLES, REVIEWED_STATUS, hasRole } from '@shared/types';
+import { MANAGEMENT_ROLES, REVIEWER_ROLES, REVIEWED_STATUS, hasRole, canEditPredefined, canRemove, compareWorkingItems } from '@shared/types';
+import { ContextMenu, ConfirmDialog, MenuState, clipboard, useClipboard } from '../components/ContextMenu';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
 import { procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
@@ -22,18 +23,14 @@ import {
   ShieldCheck,
   Loader2,
   X,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Trash2,
+  ExternalLink,
 } from 'lucide-react';
 
-/** Item refs like "4.10" sort after "4.9". */
-const refKey = (ref: string) => ref.split('.').map((n) => Number(n) || 0);
-const compareRefs = (a: string, b: string) => {
-  const x = refKey(a);
-  const y = refKey(b);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
-  }
-  return 0;
-};
+const categoryOf = (wi: any) => wi.display_category || wi.checklist_item?.phase_category || 'Other Procedures';
 
 /** Header checkbox that shows a partial selection as indeterminate. */
 const SelectAllBox: React.FC<{ checked: boolean; partial: boolean; onChange: () => void; label: string }> = ({ checked, partial, onChange, label }) => {
@@ -155,24 +152,130 @@ export const EngagementChecklist: React.FC = () => {
       return next;
     });
 
+  // Category order, then explicit order (after paste / move) or item ref
   const categories = useMemo(() => {
-    const map = new Map<string, any[]>();
-    (workingItems || []).forEach((wi) => {
-      const cat = wi.checklist_item?.phase_category || 'Other Procedures';
-      if (!map.has(cat)) map.set(cat, []);
-      map.get(cat)!.push(wi);
-    });
     const ordered: { name: string; items: any[] }[] = [];
-    ORIGINAL_EXCEL_CATEGORIES.forEach((c) => {
-      if (map.has(c)) {
-        ordered.push({ name: c, items: map.get(c)! });
-        map.delete(c);
-      }
+    [...(workingItems || [])].sort(compareWorkingItems).forEach((wi) => {
+      const cat = categoryOf(wi);
+      const last = ordered[ordered.length - 1];
+      if (last && last.name === cat) last.items.push(wi);
+      else ordered.push({ name: cat, items: [wi] });
     });
-    map.forEach((items, name) => ordered.push({ name, items }));
-    ordered.forEach((c) => c.items.sort((a, b) => compareRefs(a.checklist_item.item_ref, b.checklist_item.item_ref)));
     return ordered;
   }, [workingItems]);
+
+  // ---------------- Right-click: cut / copy / paste / delete ----------------
+  const clip = useClipboard();
+  const [menu, setMenu] = useState<MenuState>(null);
+  const [confirmDelete, setConfirmDelete] = useState<any | null>(null);
+  const canArrange = canEditPredefined(user?.role);
+  const canDelete = canRemove(user?.role);
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['workingItems'] });
+    queryClient.invalidateQueries({ queryKey: ['engagements'] });
+    queryClient.invalidateQueries({ queryKey: ['engagement'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboardMetrics'] });
+  };
+  const pasteMutation = useMutation({
+    mutationFn: async (p: { after?: number; category: string }) =>
+      (
+        await api.post('/working-items/paste', {
+          mode: clip!.mode,
+          source_working_id: clip!.id,
+          target_engagement_id: engagementId,
+          after_working_id: p.after || null,
+          category: p.category,
+        })
+      ).data,
+    onSuccess: (res) => {
+      const moved = clip?.mode === 'cut';
+      if (moved) clipboard.set(null);
+      refresh();
+      setToast({ type: 'success', message: moved ? 'Checklist moved.' : 'Checklist pasted with all its sub checklists.' });
+      const id = res?.working_id;
+      if (id) setTimeout(() => document.getElementById(`row-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
+    },
+    onError: (err: any) => setToast({ type: 'error', message: err.response?.data?.error || 'Could not paste.' }),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => (await api.delete(`/working-items/${id}`)).data,
+    onSuccess: (_r, id) => {
+      if (clip?.kind === 'checklist' && clip.id === id) clipboard.set(null);
+      setConfirmDelete(null);
+      refresh();
+      setToast({ type: 'success', message: 'Checklist deleted.' });
+    },
+    onError: (err: any) => setToast({ type: 'error', message: err.response?.data?.error || 'Could not delete.' }),
+  });
+
+  const pasteState = (): { disabled: boolean; reason?: string; hint?: string } => {
+    if (!clip) return { disabled: true, reason: 'Copy or cut a checklist first' };
+    if (clip.kind !== 'checklist') return { disabled: true, reason: 'The clipboard holds a sub checklist point: paste it inside a sub checklist' };
+    if (!canArrange) return { disabled: true, reason: 'Only a Partner, Admin or Manager can paste checklists' };
+    return { disabled: false, hint: `${clip.mode === 'cut' ? 'Move' : 'Copy'}: ${clip.label}` };
+  };
+  const labelOf = (wi: any) => `Ref ${wi.checklist_item.item_ref} — ${procedureTitle(wi.checklist_item.procedure)}`;
+  const rowMenu = (e: React.MouseEvent, wi: any, cat: string) => {
+    e.preventDefault();
+    const ps = pasteState();
+    const put = (mode: 'copy' | 'cut') => {
+      clipboard.set({ kind: 'checklist', mode, id: wi.working_id, label: labelOf(wi), engagementId });
+      setToast({ type: 'success', message: mode === 'cut' ? 'Cut — right-click where it should go and choose Paste.' : 'Copied with all its sub checklists.' });
+    };
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: labelOf(wi),
+      items: [
+        { label: 'Open', icon: ExternalLink, onSelect: () => navigate(checklistPath(engagementId, wi.working_id)) },
+        { divider: true },
+        {
+          label: 'Cut',
+          icon: Scissors,
+          disabled: !canArrange,
+          disabledReason: 'Only a Partner, Admin or Manager can move checklists',
+          onSelect: () => put('cut'),
+        },
+        { label: 'Copy', icon: Copy, onSelect: () => put('copy') },
+        {
+          label: 'Paste below',
+          icon: ClipboardPaste,
+          disabled: ps.disabled || (clip?.mode === 'cut' && clip.id === wi.working_id),
+          disabledReason: ps.reason || 'Pick another row to move it to',
+          hint: ps.hint,
+          onSelect: () => pasteMutation.mutate({ after: wi.working_id, category: cat }),
+        },
+        { divider: true },
+        {
+          label: 'Delete',
+          icon: Trash2,
+          danger: true,
+          disabled: !canDelete,
+          disabledReason: 'Only a Partner can delete checklists',
+          onSelect: () => setConfirmDelete(wi),
+        },
+      ],
+    });
+  };
+  const categoryMenu = (e: React.MouseEvent, cat: string) => {
+    e.preventDefault();
+    const ps = pasteState();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      title: cat,
+      items: [
+        {
+          label: 'Paste at end of this category',
+          icon: ClipboardPaste,
+          disabled: ps.disabled,
+          disabledReason: ps.reason,
+          hint: ps.hint,
+          onSelect: () => pasteMutation.mutate({ category: cat }),
+        },
+      ],
+    });
+  };
 
   const filtered = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
@@ -212,96 +315,8 @@ export const EngagementChecklist: React.FC = () => {
     0
   );
 
-  if (engError) {
-    return (
-      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500 space-y-3">
-        <p>This engagement could not be found.</p>
-        <Link to="/engagements" className="text-blue-700 font-semibold hover:underline">
-          ← Back to Audit Engagements
-        </Link>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      {toast && (
-        <div
-          className={`fixed top-4 right-4 z-50 flex items-center space-x-2 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold ${
-            toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-red-50 text-red-800 border-red-300'
-          }`}
-        >
-          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
-          <span>{toast.message}</span>
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-slate-200">
-        <div className="space-y-1">
-          <Link to="/engagements" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-700">
-            <ArrowLeft className="w-3.5 h-3.5" /> Audit Engagements
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <FileSpreadsheet className="w-6 h-6 text-blue-700" />
-            Audit Checklist
-          </h1>
-          {engagement && (
-            <p className="text-xs text-slate-600">
-              <strong>{engagement.client?.client_name}</strong> — {engagement.audit_type?.audit_name} • Audit Period{' '}
-              {new Date(engagement.start_date).toLocaleDateString('en-IN')} → {new Date(engagement.end_date).toLocaleDateString('en-IN')}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
-            <MessageSquareText className="w-3.5 h-3.5" /> {totalQueries} open queries
-          </span>
-          <a
-            href="/Book1.xlsx"
-            download="Limited_Review_Audit_Checklist_Book1.xlsx"
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Book1.xlsx</span>
-          </a>
-        </div>
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-        <div className="relative w-full sm:w-96">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search procedure, ref (e.g. 4.1), standard..."
-            className="w-full pl-9 pr-4 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500 hidden md:inline">Click any row to open its Sub Checklist</span>
-          <button
-            type="button"
-            onClick={() => setExpanded(new Set(filtered.map((c) => c.name)))}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium hover:bg-slate-100 cursor-pointer"
-          >
-            Expand All
-          </button>
-          <button
-            type="button"
-            onClick={() => setExpanded(new Set())}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium hover:bg-slate-100 cursor-pointer"
-          >
-            Collapse All
-          </button>
-        </div>
-      </div>
-
-      {/* Multi-select actions: mark every point of the selected checklists */}
-      <div className="sticky -top-6 lg:-top-8 z-30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm">
+  const bulkBar = (where: 'top' | 'bottom') => (
+      <div className={`${where === 'top' ? 'sticky -top-6 lg:-top-8 z-30' : ''} flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm`}>
         <div className="flex items-center gap-2 text-xs text-slate-600">
           {selected.size > 0 ? (
             <>
@@ -345,6 +360,100 @@ export const EngagementChecklist: React.FC = () => {
           })}
         </div>
       </div>
+  );
+
+  if (engError) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500 space-y-3">
+        <p>This engagement could not be found.</p>
+        <Link to="/engagements" className="text-blue-700 font-semibold hover:underline">
+          ← Back to Audit Engagements
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {toast && (
+        <div
+          className={`fixed top-4 right-4 z-50 flex items-center space-x-2 px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold ${
+            toast.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-red-50 text-red-800 border-red-300'
+          }`}
+        >
+          {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+          <span>{toast.message}</span>
+        </div>
+      )}
+
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+        <div className="space-y-1">
+          <Link to="/engagements" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-700">
+            <ArrowLeft className="w-3.5 h-3.5" /> Audit Engagements
+          </Link>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
+            <FileSpreadsheet className="w-6 h-6 text-blue-700" />
+            {engagement?.audit_type?.audit_name ? `${engagement.audit_type.audit_name} Checklist` : 'Audit Checklist'}
+          </h1>
+          {engagement && (
+            <p className="text-xs text-slate-600">
+              <strong>{engagement.client?.client_name}</strong> — {engagement.audit_type?.audit_name} • Audit Period{' '}
+              {new Date(engagement.start_date).toLocaleDateString('en-IN')} → {new Date(engagement.end_date).toLocaleDateString('en-IN')}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
+            <MessageSquareText className="w-3.5 h-3.5" /> {totalQueries} open queries
+          </span>
+          {/limited review/i.test(engagement?.audit_type?.audit_name || '') && (
+          <a
+            href="/Book1.xlsx"
+            download="Limited_Review_Audit_Checklist_Book1.xlsx"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Book1.xlsx</span>
+          </a>
+          )}
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+        <div className="relative w-full sm:w-96">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search procedure, ref (e.g. 4.1), standard..."
+            className="w-full pl-9 pr-4 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-slate-500 hidden md:inline">Click a row to open it · right-click to cut, copy, paste or delete</span>
+          <button
+            type="button"
+            onClick={() => setExpanded(new Set(filtered.map((c) => c.name)))}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium hover:bg-slate-100 cursor-pointer"
+          >
+            Expand All
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded(new Set())}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-medium hover:bg-slate-100 cursor-pointer"
+          >
+            Collapse All
+          </button>
+        </div>
+      </div>
+
+      {/* Multi-select actions: mark every point of the selected checklists (also repeated below the list) */}
+      {bulkBar('top')}
 
       {/* Categories */}
       <div className="space-y-4">
@@ -361,6 +470,7 @@ export const EngagementChecklist: React.FC = () => {
               <div key={cat.name} className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
                 <div
                   onClick={() => toggle(cat.name)}
+                  onContextMenu={(e) => categoryMenu(e, cat.name)}
                   className="flex items-center justify-between p-4 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40"
                 >
                   <div className="flex items-center space-x-3">
@@ -419,16 +529,17 @@ export const EngagementChecklist: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {cat.items.map((wi, idx) => {
-                          const subCount = (wi.sub_items || []).length;
+                          const subCount = (wi.sub_items || []).filter((x: any) => !x.parent_sub_id).length;
                           const path = checklistPath(engagementId, wi.working_id);
                           return (
                             <tr
                               key={wi.working_id}
                               id={`row-${wi.working_id}`}
                               onClick={() => navigate(path)}
+                              onContextMenu={(e) => rowMenu(e, wi, cat.name)}
                               className={`cursor-pointer hover:bg-blue-50/60 transition ${
                                 selected.has(wi.working_id) ? 'bg-blue-50' : idx % 2 ? 'bg-slate-50/30' : 'bg-white'
-                              }`}
+                              } ${clip?.kind === 'checklist' && clip.mode === 'cut' && clip.id === wi.working_id ? 'opacity-50 outline outline-2 outline-dashed outline-blue-400 -outline-offset-2' : ''}`}
                               title="Open Sub Checklist"
                             >
                               <td className="py-3 pl-4 pr-1 align-top" onClick={(e) => e.stopPropagation()}>
@@ -538,6 +649,27 @@ export const EngagementChecklist: React.FC = () => {
           })
         )}
       </div>
+
+      {!isLoading && filtered.length > 0 && bulkBar('bottom')}
+
+      <ContextMenu menu={menu} onClose={() => setMenu(null)} busy={pasteMutation.isPending} />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="Delete this checklist?"
+        message={
+          confirmDelete && (
+            <>
+              <strong>{labelOf(confirmDelete)}</strong> and all of its sub checklists, attachments and saved workbooks will be
+              deleted from this engagement. This cannot be undone.
+            </>
+          )
+        }
+        confirmLabel="Delete"
+        danger
+        busy={deleteMutation.isPending}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => confirmDelete && deleteMutation.mutate(confirmDelete.working_id)}
+      />
     </div>
   );
 };

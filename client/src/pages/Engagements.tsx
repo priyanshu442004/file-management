@@ -27,7 +27,7 @@ export const Engagements: React.FC = () => {
 
   // Form states
   const [clientId, setClientId] = useState<string>('');
-  const [auditTypeId, setAuditTypeId] = useState<string>('1');
+  const [auditTypeId, setAuditTypeId] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [performerIds, setPerformerIds] = useState<number[]>([]);
@@ -108,6 +108,13 @@ export const Engagements: React.FC = () => {
       return res.data.data;
     },
   });
+  // Pick the first framework once the list has loaded (ids are not fixed)
+  React.useEffect(() => {
+    if (!auditTypeId && auditTypes?.length) setAuditTypeId(String(auditTypes[0].audit_type_id));
+  }, [auditTypes, auditTypeId]);
+  const selectedType = auditTypes?.find((t) => String(t.audit_type_id) === auditTypeId);
+  const typeEmpty = !!selectedType && (selectedType._count?.checklist_items ?? 0) === 0;
+
   const activeStaff = useMemo(
     () => (users || []).filter((u: any) => u.is_active !== false).sort((a, b) => a.name.localeCompare(b.name)),
     [users]
@@ -225,11 +232,14 @@ export const Engagements: React.FC = () => {
             onClick={() => {
               setShowModal(true);
               // default date range: 30 days from today (compliant)
+              // local calendar dates (toISOString is UTC: before 05:30 IST it gave yesterday)
+              const ymd = (d: Date) =>
+                `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
               const now = new Date();
               const end = new Date();
               end.setDate(now.getDate() + 30);
-              setStartDate(now.toISOString().split('T')[0]);
-              setEndDate(end.toISOString().split('T')[0]);
+              setStartDate(ymd(now));
+              setEndDate(ymd(end));
             }}
             className="inline-flex items-center space-x-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-sm transition"
           >
@@ -379,10 +389,15 @@ export const Engagements: React.FC = () => {
 
       {/* Launch Engagement Modal with Strict 45-Day Period Validation */}
       {showModal && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm">
-          <div className="flex min-h-full items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full p-6 text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          {/* Header and footer stay in view; only the form fields scroll */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Launch New Audit Engagement"
+            className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full max-h-[calc(100vh-2rem)] flex flex-col text-xs overflow-hidden"
+          >
+            <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Launch New Audit Engagement</h3>
               </div>
@@ -391,7 +406,8 @@ export const Engagements: React.FC = () => {
               </span>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Corporate Client *</label>
@@ -424,6 +440,11 @@ export const Engagements: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                  {typeEmpty && (
+                    <p className="mt-1 text-[10px] font-semibold text-amber-700">
+                      This framework's checklist library has not been uploaded yet (Settings → Checklist Library).
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -600,30 +621,30 @@ export const Engagements: React.FC = () => {
                 <p className="text-[10px] text-slate-500">Everyone selected gets an email when the engagement is created.</p>
               </div>
 
+              </div>
               {errorMsg && (
-                <div role="alert" className="p-3 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs flex items-center space-x-2">
+                <div role="alert" className="shrink-0 mx-6 mt-3 p-3 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs flex items-center space-x-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
                   <span>{errorMsg}</span>
                 </div>
               )}
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
+              <div className="shrink-0 flex items-center justify-end gap-3 px-6 py-3.5 mt-3 border-t border-slate-200 bg-slate-50">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition"
+                  className="px-4 py-2 border border-slate-300 bg-white rounded-lg text-slate-700 hover:bg-slate-100 transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={isOver45Days || createEngagementMutation.isPending}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed"
+                  disabled={isOver45Days || typeEmpty || createEngagementMutation.isPending}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium shadow-sm transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {createEngagementMutation.isPending ? 'Creating...' : 'Create Checklist'}
                 </button>
               </div>
             </form>
-          </div>
           </div>
         </div>
       )}
