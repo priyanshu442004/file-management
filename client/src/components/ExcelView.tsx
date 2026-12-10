@@ -248,6 +248,125 @@ const toStored = (sheets: any[]) =>
     return { ...rest, celldata };
   });
 
+/*
+ * Word view: a read-only, document-style rendering of the workbook as it stands (unsaved edits
+ * included). Each visible sheet becomes a titled table over its used area, keeping merges, bold,
+ * italics, fill and font colours, alignment and column widths. Nothing here can be edited.
+ */
+const cellText = (cell: any): string => {
+  if (cell == null) return '';
+  if (typeof cell !== 'object') return String(cell);
+  if (Array.isArray(cell.ct?.s)) return cell.ct.s.map((p: any) => p?.v ?? '').join('');
+  if (cell.m != null) return String(cell.m);
+  if (cell.v != null) return String(cell.v);
+  return '';
+};
+const toMatrix = (sh: any): any[][] => {
+  if (Array.isArray(sh.data)) return sh.data;
+  const m: any[][] = [];
+  for (const c of sh.celldata || []) (m[c.r] ||= [])[c.c] = c.v;
+  return m;
+};
+const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
+  const data = toMatrix(sheet);
+  const merges: Record<string, any> = sheet.config?.merge || {};
+  let maxR = -1;
+  let maxC = -1;
+  data.forEach((row, r) =>
+    row?.forEach((cell, c) => {
+      if (cellText(cell).trim()) {
+        if (r > maxR) maxR = r;
+        if (c > maxC) maxC = c;
+      }
+    }),
+  );
+  for (const mg of Object.values<any>(merges)) {
+    if (mg.r <= maxR && mg.c <= maxC) {
+      maxR = Math.max(maxR, mg.r + mg.rs - 1);
+      maxC = Math.max(maxC, mg.c + mg.cs - 1);
+    }
+  }
+  if (maxR < 0) return <p className="text-xs text-slate-400 italic">This sheet is empty.</p>;
+  const covered = new Set<string>();
+  for (const mg of Object.values<any>(merges)) {
+    for (let r = mg.r; r < mg.r + mg.rs; r++) for (let c = mg.c; c < mg.c + mg.cs; c++) if (r !== mg.r || c !== mg.c) covered.add(`${r}_${c}`);
+  }
+  const hiddenCols = sheet.config?.colhidden || {};
+  const hiddenRows = sheet.config?.rowhidden || {};
+  const widths = sheet.config?.columnlen || {};
+  const cols = Array.from({ length: maxC + 1 }, (_, c) => c).filter((c) => hiddenCols[c] == null);
+  const align = (ht: any) => (String(ht) === '0' ? 'center' : String(ht) === '2' ? 'right' : undefined);
+  return (
+    <div className="overflow-x-auto">
+      <table className="border-collapse text-[12px] leading-snug text-slate-900" style={{ tableLayout: 'fixed' }}>
+        <colgroup>
+          {cols.map((c) => (
+            <col key={c} style={{ width: Math.max(24, Math.min(Number(widths[c]) || 73, 480)) }} />
+          ))}
+        </colgroup>
+        <tbody>
+          {Array.from({ length: maxR + 1 }, (_, r) => r)
+            .filter((r) => hiddenRows[r] == null)
+            .map((r) => (
+              <tr key={r}>
+                {cols.map((c) => {
+                  if (covered.has(`${r}_${c}`)) return null;
+                  const cell = data[r]?.[c];
+                  const mg = merges[`${r}_${c}`];
+                  const style: React.CSSProperties = {
+                    fontWeight: cell?.bl === 1 || cell?.bl === '1' ? 700 : undefined,
+                    fontStyle: cell?.it === 1 || cell?.it === '1' ? 'italic' : undefined,
+                    textDecoration: cell?.un === 1 || cell?.un === '1' ? 'underline' : undefined,
+                    background: cell?.bg || undefined,
+                    color: cell?.fc || undefined,
+                    textAlign: align(cell?.ht),
+                    verticalAlign: 'top',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  };
+                  return (
+                    <td
+                      key={c}
+                      rowSpan={mg ? Math.min(mg.rs, maxR - r + 1) : undefined}
+                      colSpan={mg ? cols.filter((x) => x >= c && x < c + mg.cs).length || 1 : undefined}
+                      className="border border-slate-300 px-1.5 py-1"
+                      style={style}
+                    >
+                      {cellText(cell)}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+const DocumentView: React.FC<{ sheets: any[]; title: string }> = ({ sheets, title }) => {
+  const visible = sheets.filter((s) => !(s?.hide === 1 || s?.hide === '1'));
+  return (
+    <div className="absolute inset-0 z-10 overflow-auto bg-slate-100">
+      <div className="mx-auto my-6 max-w-[1100px] bg-white shadow-sm border border-slate-200 rounded-md px-8 py-7">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-5">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-slate-900 break-words">{title}</h2>
+            <p className="text-xs text-slate-500">
+              Read-only document view of the workbook · {visible.length} sheet{visible.length === 1 ? '' : 's'} · switch to Excel view to edit
+            </p>
+          </div>
+        </div>
+        {visible.map((s, i) => (
+          <section key={s.id || i} className="mb-8 last:mb-0">
+            {visible.length > 1 && <h3 className="text-sm font-bold text-slate-800 mb-2">{s.name || `Sheet ${i + 1}`}</h3>}
+            <DocumentSheet sheet={s} />
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const saveBlob = (blob: Blob, name: string) => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -269,6 +388,8 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState<null | 'close' | 'reset'>(null);
   const [dlOpen, setDlOpen] = useState(false);
+  // Snapshot of the sheets shown in the read-only Word view; null = Excel view
+  const [docSheets, setDocSheets] = useState<any[] | null>(null);
   const loadedAt = useRef(0);
   const title = sub.description || 'Workbook';
   const fileBase = (sub.template?.name || title).replace(/\.[^.]+$/, '');
@@ -288,6 +409,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
   const load = useCallback(
     async (forceTemplate = false) => {
       setSheets(null);
+      setDocSheets(null);
       setError(null);
       try {
         let data: any[] | null = null;
@@ -431,6 +553,36 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
           </p>
         </div>
 
+        {/* Word (read-only document) / Excel switch */}
+        <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docSheets !== null}
+            disabled={!sheets}
+            onClick={() => {
+              try {
+                setDocSheets(ref.current?.getAllSheets?.() || sheets || []);
+              } catch {
+                setDocSheets(sheets || []);
+              }
+            }}
+            title="Read-only document view of this workbook"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer disabled:opacity-50 ${docSheets !== null ? 'bg-white text-emerald-800 shadow-sm' : 'text-white/80 hover:text-white'}`}
+          >
+            <FileText className="w-3.5 h-3.5" /> Word view
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docSheets === null}
+            onClick={() => setDocSheets(null)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer ${docSheets === null ? 'bg-white text-emerald-800 shadow-sm' : 'text-white/80 hover:text-white'}`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
+          </button>
+        </div>
+
         <div className="relative">
           <button
             type="button"
@@ -506,6 +658,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
                 if (Date.now() - loadedAt.current > 1500) setDirty(true);
               }}
             />
+            {docSheets !== null && <DocumentView sheets={docSheets} title={title} />}
           </div>
         )}
       </div>
