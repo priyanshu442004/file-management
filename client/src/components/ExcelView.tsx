@@ -206,11 +206,28 @@ const slimWorkbook = async (buf: ArrayBuffer): Promise<ArrayBuffer> => {
         changed = true;
       }
     }
-    return changed ? await zip.generateAsync({ type: 'arraybuffer' }) : buf;
+    return changed ? await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE', compressionOptions: { level: 1 } }) : buf;
   } catch (err) {
     console.warn('[ExcelView] could not pre-trim the workbook; opening it as it is', err);
     return buf;
   }
+};
+
+// Loading state; big multi-sheet templates take a while to lay out, so say so after a few seconds
+const OpeningWorkbook: React.FC = () => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="h-full flex flex-col items-center justify-center gap-1.5 text-sm text-slate-500">
+      <span className="inline-flex items-center gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-emerald-600" /> Opening workbook...
+      </span>
+      {slow && <span className="text-xs text-slate-400">This is a large workbook with many sheets. It can take up to a minute to open the first time.</span>}
+    </div>
+  );
 };
 
 const gzip = async (text: string): Promise<Blob> => {
@@ -488,9 +505,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
             </button>
           </div>
         ) : !sheets ? (
-          <div className="h-full flex items-center justify-center gap-2 text-sm text-slate-500">
-            <Loader2 className="w-5 h-5 animate-spin text-emerald-600" /> Opening workbook...
-          </div>
+          <OpeningWorkbook />
         ) : (
           <div className="absolute inset-0 excel-view">
             <Workbook
