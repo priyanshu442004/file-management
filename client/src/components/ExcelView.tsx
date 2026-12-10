@@ -20,7 +20,6 @@ type Props = {
   sub: any;
   canReview?: boolean;
   onClose: () => void;
-  onSwitchToWord: () => void;
   onSaved: (res: { status_changed: boolean; status?: string }) => void;
   onToast: (type: 'success' | 'error', message: string) => void;
 };
@@ -260,7 +259,7 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onToast }) => {
+const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
   const [key, setKey] = useState(0);
@@ -268,7 +267,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
   const [source, setSource] = useState<'saved' | 'template' | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [confirmClose, setConfirmClose] = useState<null | 'close' | 'word' | 'reset'>(null);
+  const [confirmClose, setConfirmClose] = useState<null | 'close' | 'reset'>(null);
   const [dlOpen, setDlOpen] = useState(false);
   const loadedAt = useRef(0);
   const title = sub.description || 'Workbook';
@@ -408,10 +407,9 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
     return () => document.removeEventListener('keydown', onKey);
   });
 
-  const leave = (to: 'close' | 'word') => {
-    if (dirty) setConfirmClose(to);
-    else if (to === 'close') onClose();
-    else onSwitchToWord();
+  const leave = () => {
+    if (dirty) setConfirmClose('close');
+    else onClose();
   };
 
   return createPortal(
@@ -431,16 +429,6 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
               : 'Opening...'}
             {dirty && <span className="ml-2 font-semibold text-amber-300">● Unsaved changes</span>}
           </p>
-        </div>
-
-        {/* Word / Excel switch */}
-        <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
-          <button type="button" role="tab" aria-selected="false" onClick={() => leave('word')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white/80 hover:text-white cursor-pointer">
-            <FileText className="w-3.5 h-3.5" /> Word view
-          </button>
-          <span role="tab" aria-selected="true" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-emerald-800 shadow-sm">
-            <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
-          </span>
         </div>
 
         <div className="relative">
@@ -489,7 +477,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
         </button>
-        <button type="button" onClick={() => leave('close')} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">
+        <button type="button" onClick={() => leave()} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -523,18 +511,16 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSwitchToWord, onSaved, onT
       </div>
 
       <ConfirmDialog
-        open={confirmClose === 'close' || confirmClose === 'word'}
+        open={confirmClose === 'close'}
         title="Discard unsaved changes?"
         message="You have changes in this workbook that are not saved. Save first to keep them."
         confirmLabel="Discard changes"
         danger
         onCancel={() => setConfirmClose(null)}
         onConfirm={() => {
-          const to = confirmClose;
           setConfirmClose(null);
           setDirty(false);
-          if (to === 'close') onClose();
-          else onSwitchToWord();
+          onClose();
         }}
       />
       <ConfirmDialog

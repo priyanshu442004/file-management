@@ -665,8 +665,7 @@ const SubPointEditor: React.FC<{
   onSave: (data: Record<string, any>) => void;
   onAttachmentsChanged: () => void;
   onToast: (type: 'success' | 'error', message: string) => void;
-  onSwitchToExcel?: () => void;
-}> = ({ sub, canEditProcedure, canReview, isPartner, saving, onCancel, onSave, onAttachmentsChanged, onToast, onSwitchToExcel }) => {
+}> = ({ sub, canEditProcedure, canReview, isPartner, saving, onCancel, onSave, onAttachmentsChanged, onToast }) => {
   const startHtml = useMemo(() => toEditorHtml(sub.description || ''), [sub.sub_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [procHtml, setProcHtml] = useState(startHtml);
   const [assertions, setAssertions] = useState<string[]>(() => splitAssertions(sub.assertion));
@@ -742,16 +741,6 @@ const SubPointEditor: React.FC<{
           )}
         </div>
         <div className="flex items-center gap-2 ml-auto shrink-0">
-          {onSwitchToExcel && (
-            <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
-              <span role="tab" aria-selected="true" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-blue-800 shadow-sm">
-                <FileText className="w-3.5 h-3.5" /> Word view
-              </span>
-              <button type="button" role="tab" aria-selected="false" onClick={onSwitchToExcel} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white/80 hover:text-white cursor-pointer">
-                <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
-              </button>
-            </div>
-          )}
           <button
             type="button"
             disabled={saving}
@@ -1110,7 +1099,6 @@ export const SubChecklist: React.FC = () => {
           icon: x.item_kind === 'folder' ? FolderOpen : x.item_kind === 'excel' ? FileSpreadsheet : ExternalLink,
           onSelect: () => openItem(x),
         },
-        ...(x.item_kind === 'excel' ? [{ label: 'Open in Word view', icon: FileText, onSelect: () => setEditingId(x.sub_id) }] : []),
         { divider: true as const },
         {
           label: 'Cut',
@@ -1798,14 +1786,6 @@ export const SubChecklist: React.FC = () => {
               }
               onAttachmentsChanged={invalidate}
               onToast={(type, message) => setToast({ type, message })}
-              onSwitchToExcel={
-                sub.item_kind === 'excel'
-                  ? () => {
-                      setEditingId(null);
-                      setExcelId(sub.sub_id);
-                    }
-                  : undefined
-              }
             />
           );
         })()}
@@ -1828,10 +1808,6 @@ export const SubChecklist: React.FC = () => {
                 key={sub.sub_id}
                 sub={sub}
                 onClose={() => setExcelId(null)}
-                onSwitchToWord={() => {
-                  setExcelId(null);
-                  setEditingId(sub.sub_id);
-                }}
                 onSaved={() => invalidate()}
                 onToast={(type, message) => setToast({ type, message })}
               />
