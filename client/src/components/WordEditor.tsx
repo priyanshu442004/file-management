@@ -28,6 +28,7 @@ import {
   X,
   Lock,
   Loader2,
+  ChevronDown,
 } from 'lucide-react';
 import { sanitizeHtml, plainToHtml, looksLikeHtml, isBlankHtml } from './RichText';
 
@@ -146,7 +147,11 @@ export const WordEditor: React.FC<{
   onDownload?: () => void;
   notice?: React.ReactNode;
   busy?: boolean;
-}> = ({ title, subtitle, badge, fields, onChange, actions, statusBar, onSwitchToExcel, onClose, onImport, onDownload, notice, busy }) => {
+  /** third line of the title bar (what this document is) */
+  info?: React.ReactNode;
+  /** shows "Unsaved changes" in the title bar */
+  dirty?: boolean;
+}> = ({ title, subtitle, badge, fields, onChange, actions, statusBar, onSwitchToExcel, onClose, onImport, onDownload, notice, busy, info, dirty }) => {
   const initial = useMemo(() => Object.fromEntries(fields.map((f) => [f.key, f.singleLine ? f.value || '' : toEditorHtml(f.value || '')])), []); // eslint-disable-line react-hooks/exhaustive-deps
   const valuesRef = useRef<Record<string, string>>({ ...initial });
   const [words, setWords] = useState(() => Object.values(initial).reduce((n, v) => n + wordsIn(v), 0));
@@ -156,6 +161,7 @@ export const WordEditor: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [dlOpen, setDlOpen] = useState(false);
   const [hover, setHover] = useState<[number, number]>([0, 0]);
   const mainKey = (fields.find((f) => f.main && f.editable) || fields.find((f) => f.editable && !f.singleLine))?.key;
 
@@ -280,24 +286,26 @@ export const WordEditor: React.FC<{
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={subtitle} className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[#e7e9ee]">
-      {/* Title bar (Word blue) */}
-      <div className="shrink-0 flex flex-wrap items-center gap-3 px-3 sm:px-4 py-1.5 text-white" style={{ background: WORD_BLUE }}>
-        <span className="w-7 h-7 rounded bg-white/15 flex items-center justify-center shrink-0">
-          <FileText className="w-4 h-4" />
-        </span>
+      {/* Title bar: same layout as the statutory Word / Excel view (ExcelView.tsx) */}
+      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-4 py-2 text-white" style={{ background: WORD_BLUE }}>
+        <FileText className="w-5 h-5 text-blue-100 shrink-0" />
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-bold leading-tight truncate" title={title}>
             {title}
           </h3>
-          <p className="text-[11px] text-blue-100/90 leading-tight truncate" title={subtitle}>
-            {badge && <span className="font-mono font-semibold mr-1.5">{badge}</span>}
+          <h4 className="text-[11px] font-semibold text-white/85 truncate" title={subtitle}>
+            {badge && <span className="font-mono mr-1.5">{badge}</span>}
             {subtitle}
+          </h4>
+          <p className="text-[10px] truncate text-blue-100/80">
+            {info ?? 'Word document'}
+            {dirty && <span className="ml-2 font-semibold text-amber-300">● Unsaved changes</span>}
           </p>
         </div>
         {onSwitchToExcel && (
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
+          <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/10 text-[11px] font-semibold" role="tablist" aria-label="View">
             <button type="button" role="tab" aria-selected className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white text-[#2b579a] shadow-sm cursor-default">
-              <FileText className="w-3.5 h-3.5" /> Word
+              <FileText className="w-3.5 h-3.5" /> Word view
             </button>
             <button
               type="button"
@@ -307,12 +315,65 @@ export const WordEditor: React.FC<{
               title="Turn this into an Excel workbook"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white/80 hover:text-white cursor-pointer"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+              <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
             </button>
           </div>
         )}
-        <div className="flex items-center gap-2 shrink-0">{actions}</div>
-        <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded text-white/80 hover:text-white hover:bg-white/10 cursor-pointer">
+        {onImport && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) doImport(f);
+              }}
+            />
+            <button
+              type="button"
+              disabled={importing || !anyEditable}
+              onClick={() => fileRef.current?.click()}
+              title="Import the text of a Word (.docx) file into this document"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+            >
+              {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import
+            </button>
+          </>
+        )}
+        {onDownload && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setDlOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Download <ChevronDown className="w-3 h-3" />
+            </button>
+            {dlOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setDlOpen(false)} />
+                <div className="absolute right-0 mt-1 z-20 w-64 bg-white text-slate-700 rounded-xl border border-slate-200 shadow-xl p-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDlOpen(false);
+                      onDownload();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 cursor-pointer"
+                  >
+                    <div className="font-semibold">Word document (.docx)</div>
+                    <div className="text-[10px] text-slate-500">Everything on the page, including unsaved edits</div>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {actions}
+        <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -478,42 +539,6 @@ export const WordEditor: React.FC<{
               )}
             </div>
           </Group>
-          <div className="ml-auto flex items-center gap-1.5 px-2">
-            {onImport && (
-              <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = '';
-                    if (f) doImport(f);
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={importing}
-                  onClick={() => fileRef.current?.click()}
-                  title="Import the text of a Word (.docx) file into this document"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:border-[#2b579a] disabled:opacity-50 cursor-pointer"
-                >
-                  {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import Word
-                </button>
-              </>
-            )}
-            {onDownload && (
-              <button
-                type="button"
-                onClick={onDownload}
-                title="Download as a Word (.docx) file"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:border-[#2b579a] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Download Word
-              </button>
-            )}
-          </div>
         </div>
       </div>
 
@@ -521,7 +546,11 @@ export const WordEditor: React.FC<{
 
       {/* Page */}
       <div className="flex-1 min-h-0 overflow-auto">
-        <div className="word-page mx-auto my-5 w-[min(816px,calc(100%-24px))] min-h-[calc(100%-40px)] bg-white shadow-md border border-slate-300 px-8 sm:px-16 py-10 sm:py-14">
+        <div className="word-page mx-auto my-6 w-[calc(100%-24px)] max-w-[1100px] min-h-[calc(100%-48px)] bg-white shadow-md border border-slate-300 px-8 py-7">
+          <div className="border-b border-slate-200 pb-3 mb-5">
+            <h2 className="text-lg font-bold text-slate-900 break-words">{subtitle}</h2>
+            <p className="text-xs text-slate-500">{anyEditable ? 'Word document · click into a section to type and format' : 'Read-only document'}</p>
+          </div>
           {fields.map((f) => (
             <section key={f.key} className="mb-6 last:mb-0">
               <h4 className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-[#2b579a] border-b border-[#bdd7ee] pb-0.5 mb-2 select-none">

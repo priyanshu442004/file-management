@@ -386,8 +386,16 @@ export const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
 const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref<HTMLDivElement> }> = ({ sheets, title, pageRef }) => {
   const visible = sheets.filter((s) => !(s?.hide === 1 || s?.hide === '1'));
   return (
-    <div className="absolute inset-0 z-10 overflow-auto bg-[#e7e9ee]">
-      <div ref={pageRef} className="word-page mx-auto my-6 max-w-[1100px] bg-white shadow-md border border-slate-300 px-8 py-7">
+    <div className="absolute inset-0 z-10 flex flex-col bg-[#e7e9ee]">
+      {/* Same ribbon strip as the Word editor (WordEditor.tsx), read only here */}
+      <div className="shrink-0 bg-[#f3f3f3] border-b border-slate-300">
+        <div className="flex items-center gap-4 px-3 py-1.5 text-[11px]">
+          <span className="font-semibold text-[#2b579a] border-b-2 border-[#2b579a] pb-0.5">Home</span>
+          <span className="text-slate-500">Read only — switch to Excel view to edit this workbook</span>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-auto">
+      <div ref={pageRef} className="word-page mx-auto my-6 w-[calc(100%-24px)] max-w-[1100px] bg-white shadow-md border border-slate-300 px-8 py-7">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-5">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 break-words">{title}</h2>
@@ -404,6 +412,10 @@ const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref
             </section>
           ))}
         </div>
+      </div>
+      </div>
+      <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 text-[11px] text-blue-100/90" style={{ background: WORD_BLUE }}>
+        {visible.length} {visible.length === 1 ? 'sheet' : 'sheets'} · read only
       </div>
     </div>
   );
@@ -782,7 +794,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
             {/* The grid stays mounted (keeps edits) but is fully hidden in Word view, so its
                 scrollbars and selection box never show through the document. */}
             <div
-              className={`absolute inset-0 excel-view ${docSheets !== null ? 'invisible pointer-events-none' : ''}`}
+              className={`absolute inset-0 excel-view ${docSheets !== null ? 'excel-hidden pointer-events-none' : ''}`}
               aria-hidden={docSheets !== null}
               // Only typing, pasting or clicking in the grid counts as an edit (layout also reports changes)
               onPointerDownCapture={() => (touched.current = true)}

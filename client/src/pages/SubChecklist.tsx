@@ -830,6 +830,11 @@ const SubPointEditor: React.FC<{
         badge={`#${sub.sno}`}
         fields={fields}
         busy={saving}
+        info={sub.updated_at ? `Word document · last saved ${new Date(sub.updated_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : 'Word document'}
+        dirty={(() => {
+          const d = pending();
+          return typeof d === 'string' || Object.keys(d).length > 0;
+        })()}
         onChange={(v) => {
           valsRef.current = v;
           force((n) => n + 1);
@@ -858,7 +863,7 @@ const SubPointEditor: React.FC<{
               disabled={saving}
               title="Save and mark this point Modified Since Reviewed"
               onClick={() => save(MODIFIED_SINCE_REVIEWED)}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/40 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 cursor-pointer"
             >
               <History className="w-3.5 h-3.5" /> Modified Since Reviewed
             </button>
@@ -867,7 +872,7 @@ const SubPointEditor: React.FC<{
               disabled={saving}
               title="Save (Ctrl + S)"
               onClick={() => save()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-white text-[#2b579a] text-xs font-bold hover:bg-blue-50 disabled:opacity-50 cursor-pointer shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white text-[#2b579a] text-xs font-bold hover:bg-blue-50 disabled:opacity-50 cursor-pointer shadow-sm"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
             </button>
