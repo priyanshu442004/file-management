@@ -433,6 +433,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
   // Snapshot of the sheets shown in the read-only Word view; null = Excel view
   const [docSheets, setDocSheets] = useState<any[] | null>(null);
   const loadedAt = useRef(0);
+  const touched = useRef(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{ name: string; sheets: any[] } | null>(null);
@@ -475,6 +476,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
         // Exactly one sheet must be the active one
         if (!data.some((s) => s.status === 1 || s.status === '1')) data[0].status = 1;
         loadedAt.current = Date.now();
+        touched.current = false;
         setDirty(forceTemplate);
         setSheets(data);
         setKey((k) => k + 1);
@@ -776,17 +778,28 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
         ) : !sheets ? (
           <OpeningWorkbook />
         ) : (
-          <div className="absolute inset-0 excel-view">
-            <Workbook
-              key={key}
-              ref={ref}
-              data={sheets}
-              lang="en"
-              onChange={() => {
-                // The grid reports a change while it lays itself out; only count real edits
-                if (Date.now() - loadedAt.current > 1500) setDirty(true);
-              }}
-            />
+          <div className="absolute inset-0 overflow-hidden">
+            {/* The grid stays mounted (keeps edits) but is fully hidden in Word view, so its
+                scrollbars and selection box never show through the document. */}
+            <div
+              className={`absolute inset-0 excel-view ${docSheets !== null ? 'invisible pointer-events-none' : ''}`}
+              aria-hidden={docSheets !== null}
+              // Only typing, pasting or clicking in the grid counts as an edit (layout also reports changes)
+              onPointerDownCapture={() => (touched.current = true)}
+              onKeyDownCapture={() => (touched.current = true)}
+              onPasteCapture={() => (touched.current = true)}
+            >
+              <Workbook
+                key={key}
+                ref={ref}
+                data={sheets}
+                lang="en"
+                onChange={() => {
+                  // The grid reports a change while it lays itself out; only count real edits
+                  if (touched.current && Date.now() - loadedAt.current > 1500) setDirty(true);
+                }}
+              />
+            </div>
             {docSheets !== null && <DocumentView sheets={docSheets} title={title} pageRef={pageRef} />}
           </div>
         )}
