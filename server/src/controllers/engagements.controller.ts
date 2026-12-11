@@ -23,6 +23,28 @@ const redactForRole = (eng: any, role?: string) => {
   return { ...rest, can_view_partner_dates: false };
 };
 
+/** Headings hidden in the engagement's checklist layout. */
+export const hiddenHeadings = (layout: any): Set<string> =>
+  new Set((Array.isArray(layout) ? layout : []).filter((h: any) => h && h.hidden).map((h: any) => String(h.name)));
+
+/** Rows that count towards progress: not hidden, and not under a hidden heading. */
+const visibleRows = (eng: any) => {
+  const hidden = hiddenHeadings(eng.checklist_layout);
+  return (eng.working_items || []).filter(
+    (w: any) => !w.is_hidden && !hidden.has(w.display_category || w.checklist_item?.phase_category || '')
+  );
+};
+
+const statsOf = (rows: any[]) => {
+  const total = rows.length;
+  const completedOrPending = rows.filter((w) => isDoneStatus(w.status)).length;
+  const inProgress = rows.filter((w) => w.status === 'In Progress').length;
+  const started = rows.filter((w) => w.status === 'Started').length;
+  const notStarted = rows.filter((w) => w.status === 'Not Started').length;
+  const percent = total > 0 ? Math.round(((completedOrPending + inProgress * 0.5 + started * 0.25) / total) * 100) : 0;
+  return { total, completedOrPending, inProgress, started, notStarted, percent };
+};
+
 const parseOptionalDate = (v: any): Date | null | undefined => {
   if (v === undefined) return undefined;
   if (v === null || v === '') return null;
@@ -43,19 +65,14 @@ export const listEngagements = async (req: AuthenticatedRequest, res: Response):
           },
         },
         working_items: {
-          select: { status: true },
+          select: { status: true, is_hidden: true, display_category: true, checklist_item: { select: { phase_category: true } } },
         },
       },
       orderBy: { created_at: 'desc' },
     });
 
     const enriched = engagements.map((eng) => {
-      const total = eng.working_items.length;
-      const completedOrPending = eng.working_items.filter((w) => isDoneStatus(w.status)).length;
-      const inProgress = eng.working_items.filter((w) => w.status === 'In Progress').length;
-      const started = eng.working_items.filter((w) => w.status === 'Started').length;
-      const notStarted = eng.working_items.filter((w) => w.status === 'Not Started').length;
-      const percent = total > 0 ? Math.round(((completedOrPending + inProgress * 0.5 + started * 0.25) / total) * 100) : 0;
+      const stats = statsOf(visibleRows(eng));
 
       // Calculate calendar duration
       const diffMs = new Date(eng.end_date).getTime() - new Date(eng.start_date).getTime();
@@ -64,14 +81,7 @@ export const listEngagements = async (req: AuthenticatedRequest, res: Response):
       return redactForRole({
         ...eng,
         durationDays,
-        stats: {
-          total,
-          completedOrPending,
-          inProgress,
-          started,
-          notStarted,
-          percent,
-        },
+        stats,
       }, req.user?.role);
     });
 
@@ -114,12 +124,7 @@ export const getEngagementById = async (req: AuthenticatedRequest, res: Response
       return;
     }
 
-    const total = eng.working_items.length;
-    const completedOrPending = eng.working_items.filter((w) => isDoneStatus(w.status)).length;
-    const inProgress = eng.working_items.filter((w) => w.status === 'In Progress').length;
-    const started = eng.working_items.filter((w) => w.status === 'Started').length;
-    const notStarted = eng.working_items.filter((w) => w.status === 'Not Started').length;
-    const percent = total > 0 ? Math.round(((completedOrPending + inProgress * 0.5 + started * 0.25) / total) * 100) : 0;
+    const stats = statsOf(visibleRows(eng));
 
     const diffMs = new Date(eng.end_date).getTime() - new Date(eng.start_date).getTime();
     const durationDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
@@ -130,14 +135,7 @@ export const getEngagementById = async (req: AuthenticatedRequest, res: Response
         {
           ...eng,
           durationDays,
-          stats: {
-            total,
-            completedOrPending,
-            inProgress,
-            started,
-            notStarted,
-            percent,
-          },
+          stats,
         },
         req.user?.role
       ),
@@ -149,7 +147,7 @@ export const getEngagementById = async (req: AuthenticatedRequest, res: Response
 
 export const createEngagement = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const { client_id, audit_type_id, start_date, end_date, team_members, signing_date, archival_date } = req.body;
+    const { client_id, audit_type_id, start_date, end_date, team_members, signing_date, archival_date, period_from, period_to, backdate_reason } = req.body;
 
     if (!client_id || !audit_type_id || !start_date || !end_date) {
       res.status(400).json({ error: 'Client, audit type, start date, and end date are required.' });
@@ -180,9 +178,21 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       return;
     }
 
-    // Retrieve all checklist items for the chosen audit type
+    // Period of engagement (period under audit), e.g. 01-04-2026 to 30-09-2026
+    const periodFrom = parseOptionalDate(period_from);
+    const periodTo = parseOptionalDate(period_to);
+    if ((period_from && periodFrom === undefined) || (period_to && periodTo === undefined)) {
+      res.status(400).json({ error: 'Invalid period of engagement.' });
+      return;
+    }
+    if (periodFrom && periodTo && periodTo < periodFrom) {
+      res.status(400).json({ error: 'The period of engagement must end after it starts.' });
+      return;
+    }
+
+    // Every master row of the type (section holders and checklists created inside other engagements are not copied)
     const checklistItems = await prisma.checklistItem.findMany({
-      where: { audit_type_id: parseInt(audit_type_id, 10) },
+      where: { audit_type_id: parseInt(audit_type_id, 10), kind: 'item' },
       orderBy: { checklist_item_id: 'asc' },
     });
 
@@ -228,8 +238,13 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
     const isPartnerCaller = hasRole(req.user?.role, PARTNER_ROLES);
     const signingDate = isPartnerCaller ? parseOptionalDate(signing_date) : undefined;
     const archivalDate = isPartnerCaller ? parseOptionalDate(archival_date) : undefined;
-    if ((signingDate && isBackDated(signing_date)) || (archivalDate && isBackDated(archival_date))) {
-      res.status(400).json({ error: 'Signing and archival dates cannot be in the past.' });
+    // A back-dated signing date is allowed (partners only) with a reason, recorded in the audit trail
+    if (signingDate && isBackDated(signing_date) && !String(backdate_reason || '').trim()) {
+      res.status(400).json({ error: 'Give a reason for the back-dated signing date (it is recorded in the audit trail).' });
+      return;
+    }
+    if (archivalDate && isBackDated(archival_date)) {
+      res.status(400).json({ error: 'The archival date cannot be in the past.' });
       return;
     }
     if (signingDate && archivalDate && archivalDate < signingDate) {
@@ -249,6 +264,8 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
           status: 'Active',
           signing_date: signingDate || null,
           archival_date: archivalDate || null,
+          period_from: periodFrom || null,
+          period_to: periodTo || null,
         },
       });
 
@@ -290,6 +307,17 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
             details: `Engagement ${eng.engagement_id} created with ${checklistItems.length} working items generated (Duration: ${diffDays} days).`,
           },
         });
+        if (signingDate && isBackDated(signing_date)) {
+          await tx.auditActivityLog.create({
+            data: {
+              actor_id: req.user.user_id,
+              action: 'BACKDATED_SIGNING_DATE',
+              entity_type: 'AuditEngagement',
+              entity_id: eng.engagement_id,
+              details: `Signing date set to ${dayOf(signing_date)} (back-dated; entered on ${todayIST()}). Reason: ${String(backdate_reason).trim().slice(0, 500)}`,
+            },
+          });
+        }
       }
 
       return eng;
@@ -362,11 +390,14 @@ export const updatePartnerDates = async (req: AuthenticatedRequest, res: Respons
     const archivalDate = parseOptionalDate(req.body.archival_date);
     const changedTo = (v: Date | null | undefined, old: Date | null) =>
       v ? v.toISOString().slice(0, 10) !== (old ? old.toISOString().slice(0, 10) : '') : false;
-    if (
-      (changedTo(signingDate, existing.signing_date) && isBackDated(req.body.signing_date)) ||
-      (changedTo(archivalDate, existing.archival_date) && isBackDated(req.body.archival_date))
-    ) {
-      res.status(400).json({ error: 'Signing and archival dates cannot be set to a past date.' });
+    const signingBackdated = changedTo(signingDate, existing.signing_date) && isBackDated(req.body.signing_date);
+    const reason = String(req.body.backdate_reason || '').trim();
+    if (signingBackdated && !reason) {
+      res.status(400).json({ error: 'Give a reason for the back-dated signing date (it is recorded in the audit trail).' });
+      return;
+    }
+    if (changedTo(archivalDate, existing.archival_date) && isBackDated(req.body.archival_date)) {
+      res.status(400).json({ error: 'The archival date cannot be set to a past date.' });
       return;
     }
     if (req.body.signing_date && signingDate === undefined) {
@@ -394,15 +425,172 @@ export const updatePartnerDates = async (req: AuthenticatedRequest, res: Respons
       await prisma.auditActivityLog.create({
         data: {
           actor_id: req.user.user_id,
-          action: 'SET_SIGNING_ARCHIVAL_DATES',
+          action: signingBackdated ? 'BACKDATED_SIGNING_DATE' : 'SET_SIGNING_ARCHIVAL_DATES',
           entity_type: 'AuditEngagement',
           entity_id: engagementId,
-          details: `Signing date: ${fmt(finalSigning)}, Archival date: ${fmt(finalArchival)}.`,
+          details: `Signing date: ${fmt(existing.signing_date)} → ${fmt(finalSigning)}, Archival date: ${fmt(existing.archival_date)} → ${fmt(finalArchival)}.${
+            signingBackdated ? ` Back-dated on ${todayIST()}. Reason: ${reason.slice(0, 500)}` : ''
+          }`,
         },
       });
     }
 
     res.json({ success: true, message: 'Signing and archival dates saved.', data: updated });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// PUT /engagements/:id/period  { period_from, period_to }  (management roles)
+export const updateEngagementPeriod = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const engagementId = parseInt(req.params.id, 10);
+    const existing = await prisma.auditEngagement.findUnique({ where: { engagement_id: engagementId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Audit engagement not found.' });
+      return;
+    }
+    const from = parseOptionalDate(req.body.period_from);
+    const to = parseOptionalDate(req.body.period_to);
+    if ((req.body.period_from && from === undefined) || (req.body.period_to && to === undefined)) {
+      res.status(400).json({ error: 'Invalid period of engagement.' });
+      return;
+    }
+    if (from && to && to < from) {
+      res.status(400).json({ error: 'The period of engagement must end after it starts.' });
+      return;
+    }
+    const updated = await prisma.auditEngagement.update({
+      where: { engagement_id: engagementId },
+      data: { period_from: from ?? null, period_to: to ?? null },
+    });
+    if (req.user) {
+      const fmt = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : 'not set');
+      await prisma.auditActivityLog.create({
+        data: {
+          actor_id: req.user.user_id,
+          action: 'SET_ENGAGEMENT_PERIOD',
+          entity_type: 'AuditEngagement',
+          entity_id: engagementId,
+          details: `Period of engagement: ${fmt(existing.period_from)} – ${fmt(existing.period_to)} → ${fmt(updated.period_from)} – ${fmt(updated.period_to)}.`,
+        },
+      });
+    }
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+/**
+ * PUT /engagements/:id/headings  — rename, hide / show, add, remove (empty) or reorder the headings of
+ * the engagement's checklist.
+ *   { action: 'rename', name, to } | { action: 'hide' | 'show', name } | { action: 'add', name }
+ *   { action: 'remove', name } | { action: 'order', names: string[] }
+ * A rename moves every row of the heading with it (display_category).
+ */
+export const updateChecklistHeadings = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const engagementId = parseInt(req.params.id, 10);
+    const eng = await prisma.auditEngagement.findUnique({
+      where: { engagement_id: engagementId },
+      select: {
+        checklist_layout: true,
+        working_items: { select: { working_id: true, display_category: true, checklist_item: { select: { phase_category: true } } } },
+      },
+    });
+    if (!eng) {
+      res.status(404).json({ error: 'Audit engagement not found.' });
+      return;
+    }
+    const clean = (v: any) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const action = String(req.body.action || '');
+    const name = clean(req.body.name);
+    const catOf = (w: any) => w.display_category || w.checklist_item.phase_category;
+    // Current headings in display order: the saved layout first, then any heading only rows know about
+    const layout: any[] = (Array.isArray(eng.checklist_layout) ? (eng.checklist_layout as any[]) : []).filter((h) => h && h.name);
+    const known = new Set(layout.map((h) => h.name));
+    eng.working_items.forEach((w) => {
+      const c = catOf(w);
+      if (!known.has(c)) {
+        known.add(c);
+        layout.push({ name: c });
+      }
+    });
+    const find = (n: string) => layout.find((h) => h.name === n);
+    let details = '';
+
+    if (action === 'add') {
+      if (!name) {
+        res.status(400).json({ error: 'Type a name for the heading.' });
+        return;
+      }
+      if (find(name)) {
+        res.status(400).json({ error: `A heading called "${name}" already exists.` });
+        return;
+      }
+      layout.push({ name, added: true });
+      details = `Added heading "${name}".`;
+    } else if (action === 'rename') {
+      const to = clean(req.body.to);
+      const h = find(name);
+      if (!h || !to) {
+        res.status(400).json({ error: 'Choose the heading and its new name.' });
+        return;
+      }
+      if (to !== name && find(to)) {
+        res.status(400).json({ error: `A heading called "${to}" already exists.` });
+        return;
+      }
+      h.name = to;
+      const ids = eng.working_items.filter((w) => catOf(w) === name).map((w) => w.working_id);
+      if (ids.length) {
+        // Rows whose master category already matches the new name go back to null
+        await prisma.$transaction(
+          eng.working_items
+            .filter((w) => ids.includes(w.working_id))
+            .map((w) =>
+              prisma.workingItem.update({
+                where: { working_id: w.working_id },
+                data: { display_category: w.checklist_item.phase_category === to ? null : to },
+              })
+            )
+        );
+      }
+      details = `Renamed heading "${name}" to "${to}".`;
+    } else if (action === 'hide' || action === 'show') {
+      const h = find(name);
+      if (!h) {
+        res.status(404).json({ error: 'Heading not found.' });
+        return;
+      }
+      h.hidden = action === 'hide';
+      details = `${action === 'hide' ? 'Hid' : 'Showed'} heading "${name}".`;
+    } else if (action === 'remove') {
+      if (eng.working_items.some((w) => catOf(w) === name)) {
+        res.status(400).json({ error: 'Only an empty heading can be removed. Move or delete its checklists first, or hide it.' });
+        return;
+      }
+      const i = layout.findIndex((h) => h.name === name);
+      if (i >= 0) layout.splice(i, 1);
+      details = `Removed heading "${name}".`;
+    } else if (action === 'order') {
+      const names: string[] = Array.isArray(req.body.names) ? req.body.names.map(clean) : [];
+      const rank = new Map(names.map((n, i) => [n, i]));
+      layout.sort((a, b) => (rank.get(a.name) ?? 1e6) - (rank.get(b.name) ?? 1e6));
+      details = 'Re-ordered the checklist headings.';
+    } else {
+      res.status(400).json({ error: 'Unknown heading action.' });
+      return;
+    }
+    layout.forEach((h, i) => (h.order = i));
+    await prisma.auditEngagement.update({ where: { engagement_id: engagementId }, data: { checklist_layout: layout } });
+    if (req.user) {
+      await prisma.auditActivityLog.create({
+        data: { actor_id: req.user.user_id, action: 'CHECKLIST_HEADINGS', entity_type: 'AuditEngagement', entity_id: engagementId, details },
+      });
+    }
+    res.json({ success: true, data: layout });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

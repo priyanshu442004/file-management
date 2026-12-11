@@ -10,6 +10,8 @@ export type ClipItem = {
   kind: 'checklist' | 'point';
   mode: 'copy' | 'cut';
   id: number; // working_id for a checklist, sub_id for a point
+  /** several rows copied / cut together (in screen order); id is the first of them */
+  ids?: number[];
   label: string;
   engagementId: number;
   workingId?: number;

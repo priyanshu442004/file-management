@@ -65,6 +65,8 @@ model Client {
   updated_at           DateTime                   @default(now()) @updatedAt
   // Multi-state GST registrations: [{ state_code, state, gstin, address }]
   gst_registrations    Json                       @default("[]")
+  cin                  String?
+  business_description String?
   engagements          AuditEngagement[]
   constitution_members ClientConstitutionMember[]
   points_of_contact    ClientPointOfContact[]
@@ -96,6 +98,7 @@ model ChecklistItem {
   procedure            String
   accounting_reference String
   created_at           DateTime        @default(now())
+  kind                 String          @default("item") // item | section | custom
   audit_type           AuditType       @relation(fields: [audit_type_id], references: [audit_type_id], onDelete: Cascade)
   working_items        WorkingItem[]
   files                ChecklistFile[]
@@ -116,6 +119,9 @@ model AuditEngagement {
   udin_partner_notes    String?
   signing_date          DateTime?
   archival_date         DateTime?
+  period_from           DateTime? // period under audit
+  period_to             DateTime?
+  checklist_layout      Json                 @default("[]") // headings: [{ name, hidden, order, added }]
   created_at            DateTime             @default(now())
   additional_activities AdditionalActivity[]
   client_documents      ClientDocument[]
@@ -156,6 +162,9 @@ model WorkingItem {
   updated_at                    DateTime                @updatedAt
   sort_index                    Float? // explicit order once rows were pasted / moved
   display_category              String? // category a pasted / moved row shows under
+  custom_title                  String? // engagement-level name of the row
+  custom_ref                    String?
+  is_hidden                     Boolean                 @default(false)
   attachments                   Attachment[]
   reviews                       WorkingItemReview[]
   submissions                   WorkingItemSubmission[]
@@ -312,7 +321,11 @@ model SubChecklistItem {
   sub_id               Int                @id @default(autoincrement())
   working_id           Int
   sno                  Int
-  description          String
+  description          String // Audit Procedure
+  sub_head             String?
+  procedure_performed  String? // Procedures Performed (the Word document of the point)
+  legacy_description   String? // text before Sub-Head / Procedures Performed were split out
+  is_hidden            Boolean            @default(false)
   is_default           Boolean            @default(false)
   status               String             @default("Not Started")
   assertion            String? // comma-separated audit assertions (Existence, Completeness, ...)

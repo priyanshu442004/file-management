@@ -5,6 +5,19 @@ import { canRemove } from '../../../shared/types';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
+// Company identification numbers (Client Addition, Section 1)
+const CIN_REGEX = /^[LUFlu][0-9]{5}[A-Za-z]{2}[0-9]{4}[A-Za-z]{3}[0-9]{6}$/; // 21 chars; LLPIN (AAA-1234) also accepted
+const LLPIN_REGEX = /^[A-Za-z]{3}-?[0-9]{4}$/;
+const TAN_REGEX = /^[A-Za-z]{4}[0-9]{5}[A-Za-z]$/;
+
+/** Checks CIN / TAN; returns an error message or null. */
+const checkIds = (body: any): string | null => {
+  const cin = String(body.cin || '').trim();
+  const tan = String(body.tan || '').trim();
+  if (cin && !CIN_REGEX.test(cin) && !LLPIN_REGEX.test(cin)) return `CIN "${cin}" is not valid (21 characters, e.g. L17110MH1973PLC019786; LLPIN like AAB-1234 is also accepted).`;
+  if (tan && !TAN_REGEX.test(tan)) return `TAN "${tan}" is not valid (10 characters, e.g. DELA12345B).`;
+  return null;
+};
 const REGISTRATION_DOC_TYPES = ['AOA', 'MOA', 'Others'];
 
 const clientInclude = {
@@ -91,6 +104,10 @@ const buildClientData = (body: any, contacts: Contact[], regs: GstReg[]) => {
     nature_of_client: body.nature_of_client ? String(body.nature_of_client).trim() : null,
     msme_status: body.msme_status === 'Yes' ? 'Yes' : 'No',
     pan: body.pan ? String(body.pan).trim().toUpperCase() : null,
+    cin: body.cin ? String(body.cin).trim().toUpperCase() : null,
+    tan: body.tan ? String(body.tan).trim().toUpperCase() : null,
+    constitution_type: body.constitution_type ? String(body.constitution_type).trim().slice(0, 120) : null,
+    business_description: body.business_description ? String(body.business_description).trim().slice(0, 4000) : null,
     address: body.address ? String(body.address).trim() : null,
     gst_registrations: regs as any,
     gstin: regs[0]?.gstin || null,
@@ -151,6 +168,11 @@ export const createClient = async (req: AuthenticatedRequest, res: Response): Pr
       return;
     }
 
+    const idErr = checkIds(body);
+    if (idErr) {
+      res.status(400).json({ error: idErr });
+      return;
+    }
     const { contacts, error: cErr } = normalizeContacts(body.points_of_contact);
     if (cErr) {
       res.status(400).json({ error: cErr });
@@ -216,6 +238,11 @@ export const updateClient = async (req: AuthenticatedRequest, res: Response): Pr
 
     if (!String(body.client_name || '').trim()) {
       res.status(400).json({ error: 'Company / Entity name is required.' });
+      return;
+    }
+    const idErr = checkIds(body);
+    if (idErr) {
+      res.status(400).json({ error: idErr });
       return;
     }
     const { contacts, error: cErr } = normalizeContacts(body.points_of_contact);

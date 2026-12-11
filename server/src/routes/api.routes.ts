@@ -26,12 +26,17 @@ import {
   createEngagement,
   signOffEngagement,
   updatePartnerDates,
+  updateEngagementPeriod,
+  updateChecklistHeadings,
 } from '../controllers/engagements.controller';
 import {
   listWorkingItems,
   updateWorkingItem,
   submitWorkingItem,
   reviewWorkingItem,
+  getChecklistMeta,
+  createChecklists,
+  bulkUpdateWorkingItems,
 } from '../controllers/working-items.controller';
 import {
   getWorkingItemDetail,
@@ -46,6 +51,8 @@ import {
   reorderSubItems,
   bulkSetSubItemStatus,
   bulkSetChecklistsStatus,
+  bulkUpdateSubItems,
+  importSubItemTemplate,
 } from '../controllers/sub-checklist.controller';
 import {
   uploadAttachment,
@@ -68,6 +75,7 @@ import {
   listGuidedDocs,
   getWorkbook,
   saveWorkbook,
+  listSectionDocs,
 } from '../controllers/checklist-files.controller';
 import { pasteSubItem, pasteWorkingItem, deleteWorkingItem } from '../controllers/clipboard.controller';
 import express from 'express';
@@ -135,10 +143,16 @@ router.get('/engagements/:id', authenticateToken, getEngagementById);
 router.post('/engagements', authenticateToken, requireRole(MANAGEMENT_ROLES), createEngagement);
 router.put('/engagements/:id/partner-dates', authenticateToken, requireRole(PARTNER_ROLES), updatePartnerDates);
 router.post('/engagements/:id/signoff', authenticateToken, requireRole(PARTNER_ROLES), signOffEngagement);
+router.put('/engagements/:id/period', authenticateToken, requireRole(MANAGEMENT_ROLES), updateEngagementPeriod);
+router.put('/engagements/:id/headings', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), updateChecklistHeadings);
+router.get('/engagements/:id/checklist-meta', authenticateToken, getChecklistMeta);
+router.post('/engagements/:id/checklists', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), createChecklists);
+router.get('/checklist-items/:id/guided-docs', authenticateToken, listSectionDocs);
 
 // --- Checklist rows (working items) ---
 router.get('/working-items/engagement/:engagementId', authenticateToken, listWorkingItems);
 router.post('/working-items/paste', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), pasteWorkingItem);
+router.put('/working-items/bulk', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), bulkUpdateWorkingItems);
 router.delete('/working-items/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteWorkingItem);
 router.get('/working-items/:id/guided-docs', authenticateToken, listGuidedDocs);
 router.get('/working-items/:id/detail', authenticateToken, getWorkingItemDetail);
@@ -151,6 +165,8 @@ router.post('/working-items/:id/sub-items', authenticateToken, requireRole(ALL_R
 router.put('/working-items/:id/sub-items/order', authenticateToken, requireRole(ALL_ROLES), reorderSubItems);
 router.put('/working-items/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetChecklistsStatus);
 router.put('/working-items/:id/sub-items/status', authenticateToken, requireRole(ALL_ROLES), bulkSetSubItemStatus);
+router.put('/working-items/:id/sub-items/import', authenticateToken, requireRole(ALL_ROLES), importSubItemTemplate);
+router.put('/sub-items/bulk', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), bulkUpdateSubItems);
 router.post('/sub-items/paste', authenticateToken, requireRole(ALL_ROLES), pasteSubItem);
 router.put('/sub-items/:subId', authenticateToken, requireRole(ALL_ROLES), updateSubItem);
 router.get('/sub-items/:subId/workbook', authenticateToken, requireRole(ALL_ROLES), getWorkbook);

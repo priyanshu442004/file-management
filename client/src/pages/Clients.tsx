@@ -3,7 +3,7 @@ import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { MANAGEMENT_ROLES, hasRole, canRemove } from '@shared/types';
+import { MANAGEMENT_ROLES, hasRole, canRemove, INCORPORATION_TYPES } from '@shared/types';
 import { openProtectedFile } from '../utils/links';
 import {
   Building2,
@@ -101,6 +101,9 @@ export const GST_STATES: { code: string; name: string }[] = [
 ];
 const stateByCode = (code: string) => GST_STATES.find((s) => s.code === code);
 const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
+const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/;
+const LLPIN_REGEX = /^[A-Z]{3}-[0-9]{4}$/;
+const TAN_REGEX = /^[A-Z]{4}[0-9]{5}[A-Z]$/;
 
 type GstRow = { state_code: string; state: string; gstin: string; address: string; saved?: boolean };
 type ContactRow = { name: string; mobile: string; email: string; address: string; is_primary: boolean; saved?: boolean };
@@ -141,6 +144,10 @@ export const Clients: React.FC = () => {
   const [clientName, setClientName] = useState('');
   const [natureOfBusiness, setNatureOfBusiness] = useState('');
   const [pan, setPan] = useState('');
+  const [incorporation, setIncorporation] = useState('');
+  const [cin, setCin] = useState('');
+  const [tan, setTan] = useState('');
+  const [bizDescription, setBizDescription] = useState('');
   const [msme, setMsme] = useState<'Yes' | 'No'>('No');
   const [address, setAddress] = useState('');
   const [gstRows, setGstRows] = useState<GstRow[]>([]);
@@ -165,6 +172,10 @@ export const Clients: React.FC = () => {
     setClientName('');
     setNatureOfBusiness('');
     setPan('');
+    setIncorporation('');
+    setCin('');
+    setTan('');
+    setBizDescription('');
     setMsme('No');
     setAddress('');
     setGstRows([]);
@@ -187,6 +198,10 @@ export const Clients: React.FC = () => {
     setClientName(c.client_name || '');
     setNatureOfBusiness(c.nature_of_client || '');
     setPan(c.pan || '');
+    setIncorporation(c.constitution_type || '');
+    setCin(c.cin || '');
+    setTan(c.tan || '');
+    setBizDescription(c.business_description || '');
     setMsme(c.msme_status === 'Yes' ? 'Yes' : 'No');
     setAddress(c.address || '');
     const regs = Array.isArray(c.gst_registrations) ? c.gst_registrations : [];
@@ -218,7 +233,7 @@ export const Clients: React.FC = () => {
   // ---- GST helpers ----
   const addGstState = (code: string) => {
     const st = stateByCode(code);
-    if (!st || gstRows.some((g) => g.state_code === code)) return;
+    if (!st) return; // a client can hold several GSTINs in the same state
     setGstRows((prev) => [...prev, { state_code: st.code, state: st.name, gstin: '', address: '' }]);
     setStateToAdd('');
   };
@@ -254,6 +269,19 @@ export const Clients: React.FC = () => {
     e.preventDefault();
     setErrorMsg(null);
 
+    if (cin && !CIN_REGEX.test(cin) && !LLPIN_REGEX.test(cin)) {
+      setErrorMsg('CIN must be 21 characters (e.g. L17110MH1973PLC019786), or an LLPIN like AAB-1234.');
+      return;
+    }
+    if (tan && !TAN_REGEX.test(tan)) {
+      setErrorMsg('TAN must be 10 characters (e.g. DELA12345B).');
+      return;
+    }
+    const seen = new Set<string>();
+    if (gstRows.some((g) => g.gstin && (seen.has(g.gstin) || !seen.add(g.gstin)))) {
+      setErrorMsg('The same GSTIN is entered twice.');
+      return;
+    }
     if (gstErrors.some(Boolean)) {
       setErrorMsg('Please correct the GST registration details.');
       return;
@@ -275,6 +303,10 @@ export const Clients: React.FC = () => {
         client_name: clientName,
         nature_of_client: natureOfBusiness,
         pan,
+        constitution_type: incorporation,
+        cin,
+        tan,
+        business_description: bizDescription,
         msme_status: msme,
         address,
         gst_registrations: gstRows,
@@ -405,9 +437,14 @@ export const Clients: React.FC = () => {
                       )}
                       <div className="min-w-0">
                         <h3 className="font-semibold text-slate-900 text-sm leading-tight truncate">{client.client_name}</h3>
-                        <span className="text-[10px] text-slate-500">
-                          {client.nature_of_client || 'Nature of business not set'}
+                        <span className="text-[10px] text-slate-500 block truncate">
+                          {[client.constitution_type, client.nature_of_client].filter(Boolean).join(' · ') || 'Nature of business not set'}
                         </span>
+                        {(client.cin || client.tan) && (
+                          <span className="text-[10px] text-slate-400 font-mono block truncate">
+                            {[client.cin && `CIN ${client.cin}`, client.tan && `TAN ${client.tan}`].filter(Boolean).join(' · ')}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
@@ -509,20 +546,24 @@ export const Clients: React.FC = () => {
                 </div>
               )}
 
-              {/* Upload Picture (top) */}
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="w-20 h-20 rounded-2xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
-                  {picturePreview ? (
-                    <img src={picturePreview} alt="Client" className="w-full h-full object-cover" />
-                  ) : (
-                    <Camera className="w-7 h-7 text-slate-300" />
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <div className="font-semibold text-slate-800">Upload Picture</div>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{picturePreview ? 'Change Picture' : 'Choose Picture'}</span>
+              {/* 1. Company Details (picture is a small avatar beside the name) */}
+              <div className="space-y-3">
+                <SectionTitle n={1} title="Company Details" />
+                <div className="flex items-end gap-3">
+                  <label
+                    title={picturePreview ? 'Change picture' : 'Upload company logo or photo (JPG / PNG)'}
+                    className="relative w-12 h-12 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-blue-400 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer group"
+                  >
+                    {picturePreview ? (
+                      <img src={picturePreview} alt="Client" className="w-full h-full object-cover" />
+                    ) : (
+                      <Camera className="w-5 h-5 text-slate-400 group-hover:text-blue-500" />
+                    )}
+                    {picturePreview && (
+                      <span className="absolute inset-0 bg-slate-900/50 text-white text-[9px] font-semibold items-center justify-center hidden group-hover:flex">
+                        Change
+                      </span>
+                    )}
                     <input
                       type="file"
                       accept="image/*"
@@ -534,25 +575,33 @@ export const Clients: React.FC = () => {
                       }}
                     />
                   </label>
-                  <div className="text-[10px] text-slate-400">Company logo or photo (JPG / PNG)</div>
-                </div>
-              </div>
-
-              {/* 1. Company Details */}
-              <div className="space-y-3">
-                <SectionTitle n={1} title="Company Details" />
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Company / Entity Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={clientName}
-                    onChange={(e) => setClientName(e.target.value)}
-                    placeholder="e.g. Reliance Industries Limited"
-                    className={inputCls}
-                  />
+                  <div className="flex-1 min-w-0">
+                    <label className="block font-semibold text-slate-700 mb-1">Company / Entity Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={clientName}
+                      onChange={(e) => setClientName(e.target.value)}
+                      placeholder="e.g. Reliance Industries Limited"
+                      className={inputCls}
+                    />
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Nature of Incorporation *</label>
+                    <select required value={incorporation} onChange={(e) => setIncorporation(e.target.value)} className={inputCls}>
+                      <option value="">Select type of entity</option>
+                      {INCORPORATION_TYPES.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                      {incorporation && !(INCORPORATION_TYPES as readonly string[]).includes(incorporation) && (
+                        <option value={incorporation}>{incorporation}</option>
+                      )}
+                    </select>
+                  </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Nature of Business *</label>
                     <select
@@ -573,6 +622,25 @@ export const Clients: React.FC = () => {
                     </select>
                   </div>
                   <div>
+                    <label className="block font-semibold text-slate-700 mb-1">MSME *</label>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                      {(['Yes', 'No'] as const).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setMsme(v)}
+                          className={`py-1 rounded-md font-semibold transition cursor-pointer ${
+                            msme === v ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
                     <label className="block font-semibold text-slate-700 mb-1">PAN</label>
                     <input
                       type="text"
@@ -584,32 +652,49 @@ export const Clients: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">MSME *</label>
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                      {(['Yes', 'No'] as const).map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          onClick={() => setMsme(v)}
-                          className={`py-1.5 rounded-md font-semibold transition cursor-pointer ${
-                            msme === v ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          {v}
-                        </button>
-                      ))}
-                    </div>
+                    <label className="block font-semibold text-slate-700 mb-1">CIN / LLPIN</label>
+                    <input
+                      type="text"
+                      value={cin}
+                      maxLength={21}
+                      onChange={(e) => setCin(e.target.value.toUpperCase().replace(/\s/g, ''))}
+                      placeholder="L17110MH1973PLC019786"
+                      className={`${inputCls} font-mono uppercase ${cin && !CIN_REGEX.test(cin) && !LLPIN_REGEX.test(cin) ? 'border-amber-400' : ''}`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">TAN</label>
+                    <input
+                      type="text"
+                      value={tan}
+                      maxLength={10}
+                      onChange={(e) => setTan(e.target.value.toUpperCase().replace(/\s/g, ''))}
+                      placeholder="DELA12345B"
+                      className={`${inputCls} font-mono uppercase ${tan && !TAN_REGEX.test(tan) ? 'border-amber-400' : ''}`}
+                    />
                   </div>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Registered Address</label>
-                  <textarea
-                    rows={2}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Registered office address..."
-                    className={inputCls}
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Business Description</label>
+                    <textarea
+                      rows={2}
+                      value={bizDescription}
+                      onChange={(e) => setBizDescription(e.target.value)}
+                      placeholder="What the entity does: products, services, key operations..."
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Registered Address</label>
+                    <textarea
+                      rows={2}
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Registered office address..."
+                      className={inputCls}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -617,30 +702,32 @@ export const Clients: React.FC = () => {
               <div className="space-y-3">
                 <SectionTitle
                   n={2}
-                  title="GST Registrations (Multi State)"
-                  right={<span className="text-[10px] text-slate-500">{gstRows.length} state(s)</span>}
+                  title="GST Registrations"
+                  right={
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-500">{gstRows.length} GSTIN(s)</span>
+                      <select
+                        value={stateToAdd}
+                        onChange={(e) => {
+                          setStateToAdd(e.target.value);
+                          if (e.target.value) addGstState(e.target.value);
+                        }}
+                        title="Add a GSTIN: pick its state"
+                        className="px-2 py-1 border border-blue-200 rounded bg-blue-50 text-blue-700 font-semibold text-[11px] cursor-pointer max-w-[11rem]"
+                      >
+                        <option value="">+ Add GSTIN</option>
+                        {GST_STATES.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.code} — {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  }
                 />
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select value={stateToAdd} onChange={(e) => setStateToAdd(e.target.value)} className={`${inputCls} sm:flex-1`}>
-                    <option value="">Select state to add GST registration</option>
-                    {GST_STATES.filter((s) => !gstRows.some((g) => g.state_code === s.code)).map((s) => (
-                      <option key={s.code} value={s.code}>
-                        {s.code} — {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!stateToAdd}
-                    onClick={() => addGstState(stateToAdd)}
-                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold disabled:opacity-40 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add State
-                  </button>
-                </div>
 
                 {gstRows.length === 0 ? (
-                  <div className="text-[11px] text-slate-400 italic">No GST registration added (unregistered client).</div>
+                  <div className="text-[11px] text-slate-400 italic">No GSTIN added (unregistered client). Use “+ Add GSTIN” to add one; a state can have more than one.</div>
                 ) : (
                   <ScrollTable className="rounded-xl border border-slate-200 overflow-clip">
                     <table className="w-full text-xs">
@@ -649,12 +736,12 @@ export const Clients: React.FC = () => {
                           <th className="text-left px-3 py-2 w-48">State</th>
                           <th className="text-left px-3 py-2 w-56">GSTIN *</th>
                           <th className="text-left px-3 py-2">Principal Place of Business</th>
-                          <th className="px-2 py-2 w-10"></th>
+                          <th className="px-2 py-2 w-16"></th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {gstRows.map((g, idx) => (
-                          <tr key={g.state_code} className="align-top">
+                          <tr key={idx} className="align-top">
                             <td className="px-3 py-2">
                               <div className="font-semibold text-slate-800">{g.state}</div>
                               <div className="text-[10px] text-slate-400 font-mono">Code {g.state_code}</div>
@@ -682,7 +769,21 @@ export const Clients: React.FC = () => {
                                 className={inputCls}
                               />
                             </td>
-                            <td className="px-2 py-2 text-center">
+                            <td className="px-2 py-2 text-center whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGstRows((prev) => [
+                                    ...prev.slice(0, idx + 1),
+                                    { state_code: g.state_code, state: g.state, gstin: '', address: '' },
+                                    ...prev.slice(idx + 1),
+                                  ])
+                                }
+                                className="p-1.5 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
+                                title={`Add another GSTIN in ${g.state}`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
                               {(isPartner || !g.saved) && <button
                                 type="button"
                                 onClick={() => setGstRows((prev) => prev.filter((_, i) => i !== idx))}

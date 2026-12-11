@@ -36,6 +36,9 @@ export const Engagements: React.FC = () => {
   const [partnerId, setPartnerId] = useState<string>('');
   const [signingDate, setSigningDate] = useState<string>('');
   const [archivalDate, setArchivalDate] = useState<string>('');
+  const [periodFrom, setPeriodFrom] = useState<string>('');
+  const [periodTo, setPeriodTo] = useState<string>('');
+  const [backdateReason, setBackdateReason] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -44,6 +47,12 @@ export const Engagements: React.FC = () => {
   const [editSigning, setEditSigning] = useState('');
   const [editArchival, setEditArchival] = useState('');
   const [datesError, setDatesError] = useState<string | null>(null);
+  const [editBackdateReason, setEditBackdateReason] = useState('');
+  // Period of engagement editor (management roles)
+  const [periodEng, setPeriodEng] = useState<any | null>(null);
+  const [editPeriodFrom, setEditPeriodFrom] = useState('');
+  const [editPeriodTo, setEditPeriodTo] = useState('');
+  const [periodError, setPeriodError] = useState<string | null>(null);
   const isPartner = hasRole(currentUser?.role, PARTNER_ROLES);
   const toInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
   // No back-dated entries: date pickers start from today (local date)
@@ -135,6 +144,9 @@ export const Engagements: React.FC = () => {
       setEndDate('');
       setSigningDate('');
       setArchivalDate('');
+      setPeriodFrom('');
+      setPeriodTo('');
+      setBackdateReason('');
       setPerformerIds([]);
       setReviewerIds([]);
       setPartnerId('');
@@ -163,8 +175,17 @@ export const Engagements: React.FC = () => {
       setErrorMsg('Back-dated engagements are not allowed: the start date cannot be before today.');
       return;
     }
-    if ((signingDate && signingDate < today) || (archivalDate && archivalDate < today)) {
-      setErrorMsg('Signing and archival dates cannot be in the past.');
+    if (periodFrom && periodTo && periodTo < periodFrom) {
+      setErrorMsg('Period of engagement: the "to" date cannot be before the "from" date.');
+      return;
+    }
+    // A back-dated signing date is allowed for partners, with a reason that goes to the audit trail
+    if (signingDate && signingDate < today && !backdateReason.trim()) {
+      setErrorMsg('Enter the reason for the back-dated signing date.');
+      return;
+    }
+    if (archivalDate && archivalDate < today) {
+      setErrorMsg('The archival date cannot be in the past.');
       return;
     }
     if (performerIds.length === 0 || reviewerIds.length === 0) {
@@ -186,7 +207,15 @@ export const Engagements: React.FC = () => {
       start_date: startDate,
       end_date: endDate,
       team_members: team,
-      ...(isPartner ? { signing_date: signingDate || null, archival_date: archivalDate || null } : {}),
+      period_from: periodFrom || null,
+      period_to: periodTo || null,
+      ...(isPartner
+        ? {
+            signing_date: signingDate || null,
+            archival_date: archivalDate || null,
+            ...(signingDate && signingDate < today ? { backdate_reason: backdateReason.trim() } : {}),
+          }
+        : {}),
     });
   };
 
@@ -196,6 +225,7 @@ export const Engagements: React.FC = () => {
         await api.put(`/engagements/${datesEng.engagement_id}/partner-dates`, {
           signing_date: editSigning || null,
           archival_date: editArchival || null,
+          ...(editBackdateReason.trim() ? { backdate_reason: editBackdateReason.trim() } : {}),
         })
       ).data,
     onSuccess: () => {
@@ -203,6 +233,21 @@ export const Engagements: React.FC = () => {
       setDatesEng(null);
     },
     onError: (err: any) => setDatesError(err.response?.data?.error || 'Failed to save dates.'),
+  });
+
+  const savePeriodMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await api.put(`/engagements/${periodEng.engagement_id}/period`, {
+          period_from: editPeriodFrom || null,
+          period_to: editPeriodTo || null,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['engagements'] });
+      setPeriodEng(null);
+    },
+    onError: (err: any) => setPeriodError(err.response?.data?.error || 'Failed to save the period.'),
   });
 
   const canCreateEngagement = hasRole(currentUser?.role, MANAGEMENT_ROLES);
@@ -309,6 +354,27 @@ export const Engagements: React.FC = () => {
                     </span>
                   )}
 
+                  {(eng.period_from || eng.period_to || canCreateEngagement) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      Period: {eng.period_from || eng.period_to ? `${fmtDate(eng.period_from)} – ${fmtDate(eng.period_to)}` : 'Not set'}
+                      {canCreateEngagement && (
+                        <button
+                          type="button"
+                          title="Edit the period of engagement"
+                          onClick={() => {
+                            setPeriodError(null);
+                            setEditPeriodFrom(toInput(eng.period_from));
+                            setEditPeriodTo(toInput(eng.period_to));
+                            setPeriodEng(eng);
+                          }}
+                          className="ml-0.5 text-indigo-500 hover:text-indigo-800 cursor-pointer"
+                        >
+                          <PenLine className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  )}
+
                   {eng.udin && (
                     <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-800 border border-purple-200 font-mono">
                       UDIN: {eng.udin}
@@ -331,6 +397,7 @@ export const Engagements: React.FC = () => {
                         setDatesError(null);
                         setEditSigning(toInput(eng.signing_date));
                         setEditArchival(toInput(eng.archival_date));
+                        setEditBackdateReason('');
                         setDatesEng(eng);
                       }}
                       className="px-2 py-0.5 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50 font-semibold cursor-pointer"
@@ -448,6 +515,29 @@ export const Engagements: React.FC = () => {
                 </div>
               </div>
 
+              {/* Period of engagement: the financial period under audit */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Period of Engagement: From</label>
+                  <input
+                    type="date"
+                    value={periodFrom}
+                    onChange={(e) => setPeriodFrom(e.target.value)}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Period of Engagement: To</label>
+                  <input
+                    type="date"
+                    value={periodTo}
+                    min={periodFrom || undefined}
+                    onChange={(e) => setPeriodTo(e.target.value)}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
               {/* Date pickers with Live 45-day calculation */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
@@ -518,7 +608,6 @@ export const Engagements: React.FC = () => {
                       <label className="block text-[11px] text-slate-600 mb-1">Signing Date</label>
                       <input
                         type="date"
-                        min={today}
                         value={signingDate}
                         onChange={(e) => {
                           setSigningDate(e.target.value);
@@ -527,7 +616,7 @@ export const Engagements: React.FC = () => {
                         className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                       {signingDate && signingDate < today && (
-                        <p className="mt-1 text-[10px] font-semibold text-red-600">Back-dated entry not allowed: pick today or a later date.</p>
+                        <p className="mt-1 text-[10px] font-semibold text-amber-700">Back-dated: a reason is required and is recorded in the audit trail.</p>
                       )}
                     </div>
                     <div>
@@ -535,7 +624,7 @@ export const Engagements: React.FC = () => {
                       <input
                         type="date"
                         value={archivalDate}
-                        min={signingDate || today}
+                        min={signingDate && signingDate > today ? signingDate : today}
                         onChange={(e) => setArchivalDate(e.target.value)}
                         className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
@@ -544,6 +633,19 @@ export const Engagements: React.FC = () => {
                       )}
                     </div>
                   </div>
+                  {signingDate && signingDate < today && (
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Reason for back-dated signing date *</label>
+                      <input
+                        type="text"
+                        value={backdateReason}
+                        maxLength={500}
+                        onChange={(e) => setBackdateReason(e.target.value)}
+                        placeholder="e.g. Report signed on this date; engagement entered in the software later"
+                        className="w-full px-3 py-1.5 border border-amber-300 rounded-lg bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
                   <p className="text-[10px] text-emerald-800">Archival date is suggested as 60 days after signing; you can change it.</p>
                 </div>
               )}
@@ -688,6 +790,19 @@ export const Engagements: React.FC = () => {
                 />
               </div>
             </div>
+            {editSigning && editSigning < today && editSigning !== toInput(datesEng.signing_date) && (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Reason for back-dated signing date *</label>
+                <input
+                  type="text"
+                  value={editBackdateReason}
+                  maxLength={500}
+                  onChange={(e) => setEditBackdateReason(e.target.value)}
+                  placeholder="Recorded in the audit trail"
+                  className="w-full px-3 py-1.5 border border-amber-300 rounded-lg"
+                />
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 onClick={() => setDatesEng(null)}
@@ -698,12 +813,71 @@ export const Engagements: React.FC = () => {
               <button
                 onClick={() => {
                   setDatesError(null);
+                  if (editSigning && editSigning < today && editSigning !== toInput(datesEng.signing_date) && !editBackdateReason.trim()) {
+                    setDatesError('Enter the reason for the back-dated signing date.');
+                    return;
+                  }
                   saveDatesMutation.mutate();
                 }}
                 disabled={saveDatesMutation.isPending}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {saveDatesMutation.isPending ? 'Saving...' : 'Save Dates'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Period of engagement modal */}
+      {periodEng && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Period of Engagement</h3>
+                <p className="text-slate-500">
+                  {periodEng.client?.client_name} — {periodEng.audit_type?.audit_name}
+                </p>
+              </div>
+              <button onClick={() => setPeriodEng(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {periodError && <div className="p-2.5 rounded bg-red-50 text-red-700 border border-red-200">{periodError}</div>}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">From</label>
+                <input type="date" value={editPeriodFrom} onChange={(e) => setEditPeriodFrom(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-lg" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">To</label>
+                <input
+                  type="date"
+                  value={editPeriodTo}
+                  min={editPeriodFrom || undefined}
+                  onChange={(e) => setEditPeriodTo(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-500">Changes are recorded in the audit trail.</p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button onClick={() => setPeriodEng(null)} className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 cursor-pointer">
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setPeriodError(null);
+                  if (editPeriodFrom && editPeriodTo && editPeriodTo < editPeriodFrom) {
+                    setPeriodError('The "to" date cannot be before the "from" date.');
+                    return;
+                  }
+                  savePeriodMutation.mutate();
+                }}
+                disabled={savePeriodMutation.isPending}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {savePeriodMutation.isPending ? 'Saving...' : 'Save Period'}
               </button>
             </div>
           </div>

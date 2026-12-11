@@ -47,6 +47,9 @@ const copySubTree = async (
       parent_sub_id: targetParent,
       sno,
       description: src.description,
+      sub_head: src.sub_head,
+      procedure_performed: src.procedure_performed,
+      is_hidden: src.is_hidden,
       is_default: false,
       status: 'Not Started',
       assertion: src.assertion,
@@ -270,6 +273,8 @@ export const pasteWorkingItem = async (req: AuthenticatedRequest, res: Response)
         status: 'Not Started',
         observations_remarks: source.observations_remarks,
         working_paper_ref: source.working_paper_ref,
+        custom_title: source.custom_title,
+        custom_ref: source.custom_ref,
         sort_index: idx,
         display_category: category === ownCategory ? null : category,
       },
@@ -292,7 +297,7 @@ export const pasteWorkingItem = async (req: AuthenticatedRequest, res: Response)
 export const deleteWorkingItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     if (!canRemove(req.user?.role)) {
-      res.status(403).json({ error: 'Only a Partner can delete checklists.' });
+      res.status(403).json({ error: 'Only a Partner or Admin can delete checklists.' });
       return;
     }
     const id = parseInt(req.params.id, 10);
@@ -305,6 +310,10 @@ export const deleteWorkingItem = async (req: AuthenticatedRequest, res: Response
     const keys = await subtreeStorageKeys(roots.map((r) => r.sub_id));
     const rowAtts = await prisma.attachment.findMany({ where: { working_id: id, sub_id: null }, select: { storage_key: true } });
     await prisma.workingItem.delete({ where: { working_id: id } });
+    // A checklist created inside this engagement has its own master row: remove it once nothing uses it
+    if (wi.checklist_item.kind === 'custom' && (await prisma.workingItem.count({ where: { checklist_item_id: wi.checklist_item_id } })) === 0) {
+      await prisma.checklistItem.delete({ where: { checklist_item_id: wi.checklist_item_id } }).catch(() => undefined);
+    }
     await Promise.all([...keys, ...rowAtts.map((a) => a.storage_key)].map((k) => storeDelete(k).catch(() => undefined)));
     await log(req, 'DELETE_CHECKLIST', 'WorkingItem', id, `Deleted checklist ${wi.checklist_item.item_ref} (${id}) from engagement ${wi.engagement_id}.`);
     res.json({ success: true });

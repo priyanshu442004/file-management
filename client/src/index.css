@@ -35,6 +35,18 @@ body {
 .rich-text blockquote { margin-left: 1.5rem; }
 .rich-text a { color: #1d4ed8; text-decoration: underline; word-break: break-all; }
 .rich-editor:empty::before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
+.rich-text h1 { font-size: 1.5em; font-weight: 700; margin: 0.4em 0 0.25em; color: #1f3864; }
+.rich-text h2 { font-size: 1.3em; font-weight: 700; margin: 0.4em 0 0.25em; color: #1f3864; }
+.rich-text h3 { font-size: 1.15em; font-weight: 700; margin: 0.35em 0 0.2em; color: #2f5496; }
+.rich-text h4 { font-size: 1em; font-weight: 700; margin: 0.3em 0 0.2em; color: #2f5496; }
+.rich-text hr { border: 0; border-top: 1px solid #94a3b8; margin: 0.6em 0; }
+.rich-text table { border-collapse: collapse; margin: 0.4em 0; max-width: 100%; }
+.rich-text td, .rich-text th { border: 1px solid #94a3b8; padding: 3px 6px; vertical-align: top; min-width: 40px; }
+.rich-text th { background: #dbe5f1; font-weight: 700; }
+/* Word-style page */
+.word-page { font-family: Calibri, Aptos, 'Segoe UI', Arial, sans-serif; font-size: 11pt; line-height: 1.45; color: #111827; }
+.word-page .rich-editor:empty::before { font-style: italic; }
+.word-field:focus-within { outline: 1px dashed #93c5fd; outline-offset: 4px; }
 
 /* Wide tables (ScrollTable.tsx): native bar hidden, a sticky synced bar stays at the bottom of the screen */
 .no-scrollbar { scrollbar-width: none; }

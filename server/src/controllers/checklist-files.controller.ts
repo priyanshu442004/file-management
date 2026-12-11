@@ -6,16 +6,18 @@ import { AuthenticatedRequest } from '../middleware/auth';
 import { storePut, storeGet, storeDelete } from '../lib/storage';
 import { recomputeParentStatus } from './sub-checklist.controller';
 import { clearAuditTypeCache } from './audit-types.controller';
-import { STATUTORY_CATEGORY, REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED, naturalCompare } from '../../../shared/types';
+import { REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED, naturalCompare, sectionCategory } from '../../../shared/types';
+import { restructureStatutoryLibrary, refsFor, entryTitle } from '../lib/statutory-restructure';
 
 /**
  * File-based checklists (Statutory Audit, BGJC library).
  *
  * The library is uploaded as one or more zips, each holding a manifest.json and the files it names.
- * Every section in a zip (A, B, C, ...) becomes a checklist row of the statutory audit type; its
- * folders and Excel files become the row's sub checklist, its Word files the row's Guided Audit
- * Procedures. Re-importing a section updates rows in place (matched by path), so engagements that
- * already use the files keep their links.
+ * Every section in a zip (A, B, C, ...) becomes a heading of the statutory checklist; each top-level
+ * folder or Excel file of the section becomes a checklist row under it (a folder's contents are the
+ * row's sub checklist). Word files are Guided Audit Procedures: of the section (top level) or of the row.
+ * Re-importing a section updates rows in place (matched by ref and path), so engagements that already
+ * use the files keep their links.
  */
 
 export const STATUTORY_AUDIT_NAME = 'Statutory Financial Audit (Ind AS)';
@@ -109,32 +111,43 @@ export const importStatutoryLibrary = async (req: AuthenticatedRequest, res: Res
     }
 
     const auditType = await statutoryType();
+    // Earlier imports used one row per section: bring them to the current layout first
+    await restructureStatutoryLibrary();
     const summary: { ref: string; folders: number; excel: number; docs: number }[] = [];
     const staleKeys: string[] = [];
 
     for (const section of manifest.sections) {
       const ref = String(section.ref).trim();
-      const procedure = `${section.title}`;
-      let item = await prisma.checklistItem.findFirst({ where: { audit_type_id: auditType.audit_type_id, item_ref: ref } });
-      item = item
-        ? await prisma.checklistItem.update({
-            where: { checklist_item_id: item.checklist_item_id },
-            data: { procedure, phase_category: STATUTORY_CATEGORY, accounting_reference: section.standard || '' },
-          })
-        : await prisma.checklistItem.create({
-            data: {
-              audit_type_id: auditType.audit_type_id,
-              item_ref: ref,
-              phase_category: STATUTORY_CATEGORY,
-              procedure,
-              accounting_reference: section.standard || '',
-            },
-          });
+      const cat = sectionCategory(ref, section.title);
+      const counts = { ref, folders: 0, excel: 0, docs: 0 };
 
-      const existing = await prisma.checklistFile.findMany({ where: { checklist_item_id: item.checklist_item_id } });
+      // Master rows of the section: the holder (Word files at the top of the section) and one row per
+      // top-level folder or workbook. Rows are matched by ref, so engagements keep their links.
+      const typeRows = await prisma.checklistItem.findMany({ where: { audit_type_id: auditType.audit_type_id } });
+      const upsertRow = async (itemRef: string, procedure: string, kind: 'item' | 'section') => {
+        const found = typeRows.find((r) => r.item_ref === itemRef && r.kind !== 'custom');
+        const data = { procedure, phase_category: cat, accounting_reference: section.standard || '', kind };
+        return found
+          ? prisma.checklistItem.update({ where: { checklist_item_id: found.checklist_item_id }, data })
+          : prisma.checklistItem.create({ data: { ...data, audit_type_id: auditType.audit_type_id, item_ref: itemRef } });
+      };
+      const holder = await upsertRow(ref, section.title, 'section');
+      const entries = [...section.tree].filter((n) => n.kind !== 'doc').sort((a, b) => naturalCompare(a.name, b.name));
+      const taken = new Set(typeRows.filter((r) => !r.item_ref.startsWith(ref) || r.item_ref === ref).map((r) => r.item_ref));
+      const refs = refsFor(entries, ref, taken);
+      const rowOf = new Map<ManifestNode, number>();
+      for (let i = 0; i < entries.length; i++) {
+        const row = await upsertRow(refs[i], entryTitle(entries[i].name, ref), 'item');
+        rowOf.set(entries[i], row.checklist_item_id);
+      }
+
+      // Every file of the section, matched by path across the type's rows (files may move between rows)
+      const sectionRowIds = [holder.checklist_item_id, ...rowOf.values()];
+      const existing = await prisma.checklistFile.findMany({
+        where: { checklist_item: { audit_type_id: auditType.audit_type_id }, path: { startsWith: `${ref}/` } },
+      });
       const byPath = new Map(existing.map((f) => [f.path, f]));
       const keep = new Set<number>();
-      const counts = { ref, folders: 0, excel: 0, docs: 0 };
 
       // Upload the files first (in parallel), then write the rows level by level
       const uploads: { node: ManifestNode; path: string; key?: string; viewKey?: string; size?: number }[] = [];
@@ -162,14 +175,14 @@ export const importStatutoryLibrary = async (req: AuthenticatedRequest, res: Res
       });
       const uploaded = new Map(uploads.map((u) => [u.path, u]));
 
-      const writeLevel = async (nodes: ManifestNode[], parentId: number | null, prefix: string) => {
+      const writeLevel = async (nodes: ManifestNode[], itemId: number, parentId: number | null, prefix: string) => {
         const sorted = [...nodes].sort((a, b) => naturalCompare(a.name, b.name));
         for (let i = 0; i < sorted.length; i++) {
           const n = sorted[i];
           const p = `${prefix}/${n.name}`;
           const up = uploaded.get(p);
           const data = {
-            checklist_item_id: item!.checklist_item_id,
+            checklist_item_id: itemId,
             parent_id: parentId,
             kind: n.kind,
             name: n.name,
@@ -193,10 +206,21 @@ export const importStatutoryLibrary = async (req: AuthenticatedRequest, res: Res
           if (n.kind === 'folder') counts.folders++;
           else if (n.kind === 'excel') counts.excel++;
           else counts.docs++;
-          if (n.children) await writeLevel(n.children, row.file_id, p);
+          if (n.children) await writeLevel(n.children, itemId, row.file_id, p);
         }
       };
-      await writeLevel(section.tree, null, ref);
+      // Word files at the top of the section belong to the holder
+      await writeLevel(section.tree.filter((n) => n.kind === 'doc'), holder.checklist_item_id, null, ref);
+      for (const e of entries) {
+        const itemId = rowOf.get(e)!;
+        if (e.kind === 'folder') {
+          counts.folders++;
+          // The folder itself is the row: its contents are the row's top level
+          await writeLevel(e.children || [], itemId, null, `${ref}/${e.name}`);
+        } else {
+          await writeLevel([e], itemId, null, ref);
+        }
+      }
 
       const removed = existing.filter((f) => !keep.has(f.file_id));
       removed.forEach((f) => {
@@ -204,6 +228,7 @@ export const importStatutoryLibrary = async (req: AuthenticatedRequest, res: Res
         if (f.view_key) staleKeys.push(f.view_key);
       });
       if (removed.length) await prisma.checklistFile.deleteMany({ where: { file_id: { in: removed.map((f) => f.file_id) } } });
+      void sectionRowIds;
       summary.push(counts);
     }
 
@@ -231,7 +256,7 @@ export const importStatutoryLibrary = async (req: AuthenticatedRequest, res: Res
   }
 };
 
-// GET /library/statutory  -> what is in the library now
+// GET /library/statutory  -> what is in the library now (per section)
 export const getStatutoryLibrary = async (_req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const type = await prisma.auditType.findFirst({ where: { audit_name: STATUTORY_AUDIT_NAME } });
@@ -240,26 +265,33 @@ export const getStatutoryLibrary = async (_req: AuthenticatedRequest, res: Respo
       return;
     }
     const items = await prisma.checklistItem.findMany({
-      where: { audit_type_id: type.audit_type_id },
+      where: { audit_type_id: type.audit_type_id, kind: { in: ['item', 'section'] } },
       select: {
-        checklist_item_id: true,
         item_ref: true,
+        kind: true,
         procedure: true,
+        phase_category: true,
         accounting_reference: true,
-        files: { select: { kind: true, file_size: true, storage_key: true } },
+        files: { select: { kind: true, file_size: true } },
       },
     });
     const sections = items
+      .filter((i) => i.kind === 'section')
       .sort((a, b) => naturalCompare(a.item_ref, b.item_ref))
-      .map((i) => ({
-        ref: i.item_ref,
-        title: i.procedure,
-        standard: i.accounting_reference,
-        folders: i.files.filter((f) => f.kind === 'folder').length,
-        excel: i.files.filter((f) => f.kind === 'excel').length,
-        docs: i.files.filter((f) => f.kind === 'doc').length,
-        bytes: i.files.reduce((n, f) => n + (f.file_size || 0), 0),
-      }));
+      .map((h) => {
+        const rows = items.filter((i) => i.phase_category === h.phase_category);
+        const files = rows.flatMap((r) => r.files);
+        return {
+          ref: h.item_ref,
+          title: h.procedure,
+          standard: h.accounting_reference,
+          rows: rows.filter((r) => r.kind === 'item').length,
+          folders: files.filter((f) => f.kind === 'folder').length + rows.filter((r) => r.kind === 'item').length,
+          excel: files.filter((f) => f.kind === 'excel').length,
+          docs: files.filter((f) => f.kind === 'doc').length,
+          bytes: files.reduce((n, f) => n + (f.file_size || 0), 0),
+        };
+      });
     res.json({ success: true, data: { audit_type_id: type.audit_type_id, sections } });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -319,6 +351,22 @@ export const listGuidedDocs = async (req: AuthenticatedRequest, res: Response): 
       data: docs
         .sort((a, b) => naturalCompare(a.name, b.name))
         .map(({ view_key, ...d }) => ({ ...d, has_view: !!view_key })),
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// GET /checklist-items/:id/guided-docs  -> Word files at the top of a statutory section (its holder row)
+export const listSectionDocs = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const docs = await prisma.checklistFile.findMany({
+      where: { checklist_item_id: parseInt(req.params.id, 10), parent_id: null, kind: 'doc' },
+      select: { file_id: true, name: true, file_size: true, mime_type: true, view_key: true, view_mime: true },
+    });
+    res.json({
+      success: true,
+      data: docs.sort((a, b) => naturalCompare(a.name, b.name)).map(({ view_key, ...d }) => ({ ...d, has_view: !!view_key })),
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

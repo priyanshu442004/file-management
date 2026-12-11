@@ -27,9 +27,9 @@ export const REVIEWER_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Q
 // Partner-only engagement information (Signing Date, Archival Date, UDIN sign-off)
 export const PARTNER_ROLES: UserRole[] = ['Super Admin', 'Partner', 'Quality Partner'];
 
-// Removing anything (sub checklist points, attachments, documents, staff) and editing
-// the predefined master-checklist points is reserved for partners (client feedback, Dec 2026)
-export const REMOVE_ROLES: UserRole[] = PARTNER_ROLES;
+// Removing anything (checklists, sub checklist points, attachments, documents, staff) is reserved
+// for partners and admins (client feedback, Dec 2026: "for admin and partner")
+export const REMOVE_ROLES: UserRole[] = ['Super Admin', 'Admin', 'Partner', 'Quality Partner'];
 export const canRemove = (role: string | undefined | null): boolean => hasRole(role, REMOVE_ROLES);
 
 // Editing the predefined (master) checklist points and moving rows with cut / paste:
@@ -339,6 +339,39 @@ export const MAX_WORKING_DAYS = 45;
 export type SubItemKind = 'point' | 'excel' | 'folder';
 export const STATUTORY_CATEGORY = 'Statutory Audit Checklist';
 
+/**
+ * Master checklist rows: 'item' (copied into every new engagement of the type), 'section' (a statutory
+ * section holder: carries the section's Guided Audit Procedures, never becomes a row) and 'custom'
+ * (a checklist a user created inside one engagement).
+ */
+export type ChecklistItemKind = 'item' | 'section' | 'custom';
+
+/** Heading shown for a statutory section, e.g. "Section A — Acceptance of Audit". */
+export const sectionCategory = (ref: string, title: string) => `Section ${ref} — ${title}`;
+
+/** Nature of incorporation of a client (Client Addition, Section 1). */
+export const INCORPORATION_TYPES = [
+  'Public Limited Company',
+  'Private Limited Company',
+  'One Person Company (OPC)',
+  'Section 8 Company',
+  'Limited Liability Partnership (LLP)',
+  'Partnership Firm',
+  'Sole Proprietorship',
+  'Hindu Undivided Family (HUF)',
+  'Trust',
+  'Society',
+  'Association of Persons (AOP) / BOI',
+  'Co-operative Society',
+  'Government / PSU',
+  'Foreign Company / Branch',
+  'Individual',
+  'Others',
+] as const;
+
+/** Per-engagement layout of the checklist headings (rename / hide / add / order). */
+export type ChecklistHeading = { name: string; hidden?: boolean; order?: number; added?: boolean };
+
 /** Natural order for refs/names like "C2" < "C10", "4.9" < "4.10". */
 export const naturalCompare = (a: string, b: string): number =>
   String(a || '').localeCompare(String(b || ''), 'en', { numeric: true, sensitivity: 'base' });
@@ -353,6 +386,11 @@ export const categoryRank = (name: string): number => {
  * Display order of an engagement's checklist rows. Rows carry an explicit sort_index once anything
  * has been pasted or moved; before that the order is category, then item ref.
  */
+export const categoryOfRow = (wi: any): string => wi.display_category || wi.checklist_item?.phase_category || 'Other Procedures';
+
+/** Display ref and title of a checklist row (a renamed row keeps its own). */
+export const rowRef = (wi: any): string => wi.custom_ref || wi.checklist_item?.item_ref || '';
+
 export const compareWorkingItems = (a: any, b: any): number => {
   const ca = a.display_category || a.checklist_item?.phase_category || '';
   const cb = b.display_category || b.checklist_item?.phase_category || '';

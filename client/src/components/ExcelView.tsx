@@ -8,7 +8,11 @@ import * as feEmf from '@corbe30/fortune-excel/dist/common/emf';
 import JSZip from 'jszip';
 import api from '../services/api';
 import { ConfirmDialog } from './ContextMenu';
-import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw, Upload } from 'lucide-react';
+import { exportDocx } from '../utils/docx';
+import { parseCsv } from '../utils/sheet';
+
+const WORD_BLUE = '#2b579a';
 
 /**
  * Excel view of a workbook point (Statutory Audit / BGJC library). Opens the engagement's saved copy,
@@ -19,6 +23,10 @@ import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, Che
 type Props = {
   sub: any;
   canReview?: boolean;
+  /** shown as the main title (the client); the workbook name goes underneath */
+  clientName?: string;
+  /** an empty workbook can become a Word document: the parent converts the point */
+  onSwitchToWord?: () => void;
   onClose: () => void;
   onSaved: (res: { status_changed: boolean; status?: string }) => void;
   onToast: (type: 'success' | 'error', message: string) => void;
@@ -229,6 +237,38 @@ const OpeningWorkbook: React.FC = () => {
   );
 };
 
+/** Any .xlsx / .xls / .csv file -> Fortune sheets (used by Import and by the attachment preview). */
+export const workbookToSheets = async (file: File): Promise<any[]> => {
+  if (/\.(csv|tsv|txt)$/i.test(file.name)) {
+    const rows = parseCsv(await file.text());
+    const celldata: any[] = [];
+    rows.forEach((r, ri) =>
+      r.forEach((v, ci) => {
+        if (v === '') return;
+        const n = Number(v.replace(/,/g, ''));
+        const numeric = v.trim() !== '' && /^-?[\d,]*\.?\d+$/.test(v.trim()) && !Number.isNaN(n);
+        celldata.push({ r: ri, c: ci, v: numeric ? { v: n, m: v, ct: { fa: 'General', t: 'n' } } : { v, m: v, ct: { fa: 'General', t: 'g' } } });
+      })
+    );
+    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 31) || 'Sheet1';
+    return [{ name, id: `csv-${Date.now()}`, status: 1, order: 0, celldata, row: Math.max(100, rows.length + 50), column: Math.max(26, (rows[0]?.length || 0) + 10), config: {} }];
+  }
+  const buf = await file.arrayBuffer();
+  const input = /\.xls$/i.test(file.name) ? buf : await slimWorkbook(buf);
+  let parsed: any[] = [];
+  await transformExcelToFortune(new File([input], file.name), (s: any[]) => (parsed = s), () => undefined, { current: null });
+  return cleanSheets(parsed);
+};
+
+const blankWorkbook = () => [{ name: 'Sheet1', id: `blank-${Date.now()}`, status: 1, order: 0, celldata: [], row: 100, column: 26, config: {} }];
+
+/** True when no sheet holds a value, formula or merge (a new, untouched workbook). */
+const sheetsHaveContent = (sheets: any[]) =>
+  sheets.some((sh) => {
+    if (Array.isArray(sh?.data)) return sh.data.some((row: any[]) => row?.some((v: any) => hasContent(v)));
+    return (sh?.celldata || []).some((c: any) => hasContent(c.v));
+  });
+
 const gzip = async (text: string): Promise<Blob> => {
   const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Response(stream).blob();
@@ -267,7 +307,7 @@ const toMatrix = (sh: any): any[][] => {
   for (const c of sh.celldata || []) (m[c.r] ||= [])[c.c] = c.v;
   return m;
 };
-const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
+export const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
   const data = toMatrix(sheet);
   const merges: Record<string, any> = sheet.config?.merge || {};
   let maxR = -1;
@@ -343,11 +383,11 @@ const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
     </div>
   );
 };
-const DocumentView: React.FC<{ sheets: any[]; title: string }> = ({ sheets, title }) => {
+const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref<HTMLDivElement> }> = ({ sheets, title, pageRef }) => {
   const visible = sheets.filter((s) => !(s?.hide === 1 || s?.hide === '1'));
   return (
-    <div className="absolute inset-0 z-10 overflow-auto bg-slate-100">
-      <div className="mx-auto my-6 max-w-[1100px] bg-white shadow-sm border border-slate-200 rounded-md px-8 py-7">
+    <div className="absolute inset-0 z-10 overflow-auto bg-[#e7e9ee]">
+      <div ref={pageRef} className="word-page mx-auto my-6 max-w-[1100px] bg-white shadow-md border border-slate-300 px-8 py-7">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-5">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 break-words">{title}</h2>
@@ -356,12 +396,14 @@ const DocumentView: React.FC<{ sheets: any[]; title: string }> = ({ sheets, titl
             </p>
           </div>
         </div>
-        {visible.map((s, i) => (
-          <section key={s.id || i} className="mb-8 last:mb-0">
-            {visible.length > 1 && <h3 className="text-sm font-bold text-slate-800 mb-2">{s.name || `Sheet ${i + 1}`}</h3>}
-            <DocumentSheet sheet={s} />
-          </section>
-        ))}
+        <div data-doc-body>
+          {visible.map((s, i) => (
+            <section key={s.id || i} className="mb-8 last:mb-0">
+              {visible.length > 1 && <h3 className="text-sm font-bold text-slate-800 mb-2">{s.name || `Sheet ${i + 1}`}</h3>}
+              <DocumentSheet sheet={s} />
+            </section>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -378,12 +420,12 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
+const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
   const [key, setKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [source, setSource] = useState<'saved' | 'template' | null>(null);
+  const [source, setSource] = useState<'saved' | 'template' | 'blank' | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState<null | 'close' | 'reset'>(null);
@@ -391,11 +433,16 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
   // Snapshot of the sheets shown in the read-only Word view; null = Excel view
   const [docSheets, setDocSheets] = useState<any[] | null>(null);
   const loadedAt = useRef(0);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<{ name: string; sheets: any[] } | null>(null);
+  const [importing, setImporting] = useState(false);
   const title = sub.description || 'Workbook';
   const fileBase = (sub.template?.name || title).replace(/\.[^.]+$/, '');
 
   const loadTemplate = useCallback(async () => {
-    if (!sub.template) throw new Error('This point has no workbook template.');
+    // A workbook added by the team starts as a blank sheet
+    if (!sub.template) return blankWorkbook();
     const variant = sub.template.has_view ? 'view' : 'original';
     const buf = (await api.get(`/checklist-files/${sub.template.file_id}/file?variant=${variant}`, { responseType: 'arraybuffer' })).data;
     const name = sub.template.has_view ? `${fileBase}.xlsx` : sub.template.name;
@@ -422,7 +469,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
         }
         if (!data) {
           data = await loadTemplate();
-          setSource('template');
+          setSource(sub.template ? 'template' : 'blank');
         }
         if (!data.length) throw new Error('The workbook has no sheets.');
         // Exactly one sheet must be the active one
@@ -436,7 +483,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
         setError(err?.response?.status === 404 ? 'The workbook file was not found in storage.' : err?.message || 'Could not open the workbook.');
       }
     },
-    [sub.sub_id, loadTemplate]
+    [sub.sub_id, sub.template, loadTemplate]
   );
 
   useEffect(() => {
@@ -529,6 +576,57 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
     return () => document.removeEventListener('keydown', onKey);
   });
 
+  const currentSheets = (): any[] => {
+    try {
+      return ref.current?.getAllSheets?.() || sheets || [];
+    } catch {
+      return sheets || [];
+    }
+  };
+  const applyImport = (imp: { name: string; sheets: any[] }) => {
+    if (!imp.sheets.length) {
+      onToast('error', 'The file has no sheets.');
+      return;
+    }
+    if (!imp.sheets.some((x) => x.status === 1 || x.status === '1')) imp.sheets[0].status = 1;
+    setDocSheets(null);
+    loadedAt.current = Date.now();
+    setSheets(imp.sheets);
+    setKey((k) => k + 1);
+    setDirty(true);
+    onToast('success', `Imported ${imp.name}. Press Save to keep it.`);
+  };
+  const importFile = async (f: File) => {
+    setImporting(true);
+    try {
+      const imp = { name: f.name, sheets: await workbookToSheets(f) };
+      if (sheets && sheetsHaveContent(currentSheets())) setPendingImport(imp);
+      else applyImport(imp);
+    } catch (err: any) {
+      onToast('error', err?.message || 'Could not read that file.');
+    } finally {
+      setImporting(false);
+    }
+  };
+  const showWord = () => {
+    const now = currentSheets();
+    // An empty workbook becomes an editable Word document; one with data is shown read-only
+    if (onSwitchToWord && !sheetsHaveContent(now)) {
+      onSwitchToWord();
+      return;
+    }
+    setDocSheets(now);
+  };
+  const downloadWord = async () => {
+    setDlOpen(false);
+    try {
+      const html = pageRef.current?.querySelector('[data-doc-body]')?.innerHTML || '';
+      await exportDocx({ title: clientName || title, subtitle: clientName ? title : undefined, sections: [{ html }], fileName: fileBase });
+    } catch {
+      onToast('error', 'Could not create the Word file.');
+    }
+  };
+
   const leave = () => {
     if (dirty) setConfirmClose('close');
     else onClose();
@@ -537,17 +635,27 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[90] bg-white flex flex-col overflow-hidden">
       {/* Title bar */}
-      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-4 py-2 bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900 text-white">
-        <FileSpreadsheet className="w-5 h-5 text-emerald-300 shrink-0" />
+      <div
+        className={`shrink-0 flex items-center gap-3 px-3 sm:px-4 py-2 text-white ${docSheets !== null ? '' : 'bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900'}`}
+        style={docSheets !== null ? { background: WORD_BLUE } : undefined}
+      >
+        {docSheets !== null ? <FileText className="w-5 h-5 text-blue-100 shrink-0" /> : <FileSpreadsheet className="w-5 h-5 text-emerald-300 shrink-0" />}
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-bold truncate" title={title}>
+          {clientName && (
+            <h3 className="text-[15px] font-bold leading-tight truncate" title={clientName}>
+              {clientName}
+            </h3>
+          )}
+          <h4 className={`${clientName ? 'text-[11px] font-semibold text-white/85' : 'text-sm font-bold'} truncate`} title={title}>
             {title}
-          </h3>
-          <p className="text-[10px] text-emerald-100/80 truncate">
+          </h4>
+          <p className={`text-[10px] truncate ${docSheets !== null ? 'text-blue-100/80' : 'text-emerald-100/80'}`}>
             {source === 'saved'
               ? `Saved copy${sub.workbook_updated_at ? ` · last saved ${new Date(sub.workbook_updated_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`
               : source === 'template'
               ? 'Library template — your changes are kept for this engagement once you save'
+              : source === 'blank'
+              ? 'New workbook — type, paste or import Excel / CSV, then Save'
               : 'Opening...'}
             {dirty && <span className="ml-2 font-semibold text-amber-300">● Unsaved changes</span>}
           </p>
@@ -560,15 +668,9 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
             role="tab"
             aria-selected={docSheets !== null}
             disabled={!sheets}
-            onClick={() => {
-              try {
-                setDocSheets(ref.current?.getAllSheets?.() || sheets || []);
-              } catch {
-                setDocSheets(sheets || []);
-              }
-            }}
-            title="Read-only document view of this workbook"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer disabled:opacity-50 ${docSheets !== null ? 'bg-white text-emerald-800 shadow-sm' : 'text-white/80 hover:text-white'}`}
+            onClick={showWord}
+            title={onSwitchToWord ? 'Word view (an empty workbook becomes an editable Word document)' : 'Read-only document view of this workbook'}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer disabled:opacity-50 ${docSheets !== null ? 'bg-white text-[#2b579a] shadow-sm' : 'text-white/80 hover:text-white'}`}
           >
             <FileText className="w-3.5 h-3.5" /> Word view
           </button>
@@ -582,6 +684,27 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
             <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
           </button>
         </div>
+
+        <input
+          ref={importRef}
+          type="file"
+          accept=".xlsx,.xlsm,.xls,.csv,.tsv"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) importFile(f);
+          }}
+        />
+        <button
+          type="button"
+          disabled={!sheets || importing || docSheets !== null}
+          onClick={() => importRef.current?.click()}
+          title="Import an Excel (.xlsx) or CSV file into this workbook"
+          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+        >
+          {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import
+        </button>
 
         <div className="relative">
           <button
@@ -600,6 +723,12 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
                   <div className="font-semibold">Current workbook (.xlsx)</div>
                   <div className="text-[10px] text-slate-500">Everything on screen, including unsaved edits</div>
                 </button>
+                {docSheets !== null && (
+                  <button type="button" onClick={downloadWord} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 cursor-pointer">
+                    <div className="font-semibold">Word document (.docx)</div>
+                    <div className="text-[10px] text-slate-500">The document view, as a Word file</div>
+                  </button>
+                )}
                 {sub.template && (
                   <button type="button" onClick={downloadOriginal} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
                     <div className="font-semibold truncate">Original template</div>
@@ -625,7 +754,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
           disabled={!sheets || saving}
           onClick={save}
           title="Save (Ctrl + S)"
-          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white text-emerald-800 text-xs font-bold hover:bg-emerald-50 disabled:opacity-50 cursor-pointer shadow-sm"
+          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white text-xs font-bold disabled:opacity-50 cursor-pointer shadow-sm ${docSheets !== null ? 'text-[#2b579a] hover:bg-blue-50' : 'text-emerald-800 hover:bg-emerald-50'}`}
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
         </button>
@@ -658,7 +787,7 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
                 if (Date.now() - loadedAt.current > 1500) setDirty(true);
               }}
             />
-            {docSheets !== null && <DocumentView sheets={docSheets} title={title} />}
+            {docSheets !== null && <DocumentView sheets={docSheets} title={title} pageRef={pageRef} />}
           </div>
         )}
       </div>
@@ -674,6 +803,23 @@ const ExcelView: React.FC<Props> = ({ sub, onClose, onSaved, onToast }) => {
           setConfirmClose(null);
           setDirty(false);
           onClose();
+        }}
+      />
+      <ConfirmDialog
+        open={!!pendingImport}
+        title="Replace this workbook?"
+        message={
+          <>
+            The sheets of <strong>{pendingImport?.name}</strong> replace what is in this workbook now. Nothing is saved until you press Save.
+          </>
+        }
+        confirmLabel="Replace with imported file"
+        danger
+        onCancel={() => setPendingImport(null)}
+        onConfirm={() => {
+          const imp = pendingImport;
+          setPendingImport(null);
+          if (imp) applyImport(imp);
         }}
       />
       <ConfirmDialog

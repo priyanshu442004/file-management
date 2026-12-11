@@ -8,11 +8,71 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
  * Sticky positioning needs every ancestor up to the page scroller to avoid `overflow: hidden`
  * (use `overflow-clip` for rounded cards instead).
  */
-export const ScrollTable: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => {
+/** Nearest ancestor that scrolls vertically (the page's <main>, a modal body, ...). */
+const scrollParentOf = (el: HTMLElement | null): HTMLElement | Window => {
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return window;
+};
+
+export const ScrollTable: React.FC<{ children: React.ReactNode; className?: string; stickyHeader?: boolean }> = ({
+  children,
+  className = '',
+  stickyHeader = true,
+}) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [contentWidth, setContentWidth] = useState(0);
   const [overflowing, setOverflowing] = useState(false);
+
+  // Sticky header. `position: sticky` cannot work here (the horizontal scroller is the sticky
+  // container), so the <thead> is moved down with a transform while the table scrolls past the top.
+  useEffect(() => {
+    if (!stickyHeader) return;
+    const host = scrollRef.current;
+    if (!host) return;
+    let scroller: HTMLElement | Window = scrollParentOf(host);
+    let frame = 0;
+    const place = () => {
+      frame = 0;
+      const table = host.querySelector('table');
+      const head = table?.querySelector(':scope > thead') as HTMLElement | null;
+      if (!table || !head) return;
+      const top = scroller instanceof Window ? 0 : scroller.getBoundingClientRect().top;
+      const t = table.getBoundingClientRect();
+      const shift = Math.max(0, Math.min(top - t.top, t.height - head.offsetHeight * 2));
+      head.style.transform = shift > 0 ? `translateY(${shift}px)` : '';
+      head.style.position = 'relative';
+      head.style.zIndex = shift > 0 ? '15' : '';
+      head.style.boxShadow = shift > 0 ? '0 2px 4px -2px rgba(15,23,42,0.25)' : '';
+      // A transparent header would let the rows show through while it floats
+      if (shift > 0 && !head.dataset.bgChecked) {
+        head.dataset.bgChecked = '1';
+        const bg = getComputedStyle(head).backgroundColor;
+        if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') head.style.backgroundColor = '#fff';
+      }
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(place);
+    };
+    const attach = () => {
+      scroller.removeEventListener('scroll', onScroll);
+      scroller = scrollParentOf(host);
+      scroller.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+    };
+    attach();
+    // The scroll parent can change once content loads (a short page becomes scrollable)
+    const ro = new ResizeObserver(attach);
+    ro.observe(host);
+    return () => {
+      ro.disconnect();
+      scroller.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [stickyHeader]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;

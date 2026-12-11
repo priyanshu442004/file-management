@@ -79,6 +79,9 @@ export const parseProcedurePoints = (procedure: string): { heading: string; poin
   return { heading: '', points: [clean(text)] };
 };
 
+/** The statutory framework works with Excel workbooks (new sub checklists start as an empty workbook). */
+export const isStatutoryType = (auditName: string) => /statutory/i.test(auditName || '');
+
 const attachmentSelect = {
   attachment_id: true,
   file_name: true,
@@ -104,7 +107,8 @@ export const ensureSubItems = async (workingId: number): Promise<void> => {
     where: { working_id: workingId },
     include: { checklist_item: true },
   });
-  if (!wi) return;
+  // A checklist created inside the engagement starts empty: its points are added by the user
+  if (!wi || wi.checklist_item.kind === 'custom') return;
 
   const files = await loadTemplateFiles(wi.checklist_item_id);
   const { points } = parseProcedurePoints(wi.checklist_item.procedure);
@@ -174,7 +178,7 @@ const createFromTemplate = async (tx: any, workingId: number, files: TemplateFil
 /** Creates default points for every row of an engagement that has none, in one batched insert. */
 export const ensureEngagementSubItems = async (engagementId: number): Promise<void> => {
   const missingAll = await prisma.workingItem.findMany({
-    where: { engagement_id: engagementId, sub_items: { none: {} } },
+    where: { engagement_id: engagementId, sub_items: { none: {} }, checklist_item: { kind: { not: 'custom' } } },
     select: { working_id: true, checklist_item_id: true, checklist_item: { select: { procedure: true } } },
   });
   if (missingAll.length === 0) return;
@@ -196,7 +200,7 @@ export const ensureEngagementSubItems = async (engagementId: number): Promise<vo
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918000000000 + engagementId);
     const stillMissing = await tx.workingItem.findMany({
-      where: { engagement_id: engagementId, sub_items: { none: {} } },
+      where: { engagement_id: engagementId, sub_items: { none: {} }, checklist_item: { kind: { not: 'custom' } } },
       select: { working_id: true },
     });
     const ids = new Set(stillMissing.map((m) => m.working_id));
@@ -232,7 +236,7 @@ const deriveStatus = (statuses: string[]): WorkingItemStatus => {
 export const recomputeParentStatus = async (workingId: number): Promise<void> => {
   const subs = await prisma.subChecklistItem.findMany({
     where: { working_id: workingId },
-    select: { sub_id: true, parent_sub_id: true, item_kind: true, status: true },
+    select: { sub_id: true, parent_sub_id: true, item_kind: true, status: true, is_hidden: true },
   });
   if (subs.length === 0) return;
 
@@ -241,8 +245,9 @@ export const recomputeParentStatus = async (workingId: number): Promise<void> =>
     if (!kids.has(s.parent_sub_id)) kids.set(s.parent_sub_id, []);
     kids.get(s.parent_sub_id)!.push(s);
   });
+  // Hidden points (not applicable to this engagement) do not count
   const leafStatuses = (parent: number | null): string[] =>
-    (kids.get(parent) || []).flatMap((s) => (s.item_kind === 'folder' ? leafStatuses(s.sub_id) : [s.status]));
+    (kids.get(parent) || []).filter((s) => !s.is_hidden).flatMap((s) => (s.item_kind === 'folder' ? leafStatuses(s.sub_id) : [s.status]));
 
   for (const f of subs.filter((s) => s.item_kind === 'folder')) {
     const st = deriveStatus(leafStatuses(f.sub_id));
@@ -347,8 +352,8 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
       data: {
         ...item,
         sub_items,
-        heading: fileBased ? item.checklist_item.procedure : heading,
-        file_based: fileBased,
+        heading: item.custom_title || (fileBased || item.checklist_item.kind === 'custom' ? item.checklist_item.procedure : heading),
+        file_based: fileBased || isStatutoryType(item.engagement.audit_type.audit_name),
         guided_doc_count: templates.filter((t) => t.kind === 'doc' && !t.parent_id).length,
       },
     });
@@ -357,15 +362,24 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
   }
 };
 
-// POST /working-items/:id/sub-items  { description, assertion? }
+// POST /working-items/:id/sub-items
+//   { description, sub_head?, assertion?, procedure_performed?, item_kind?: 'point' | 'excel' | 'folder', parent_sub_id? }
+//   or { descriptions: string[], item_kind?, parent_sub_id? } to add several at once (Excel list import)
 export const addSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const workingId = parseInt(req.params.id, 10);
-    const description = String(req.body.description || '').trim();
-    if (!description) {
-      res.status(400).json({ error: 'Audit procedure text is required.' });
+    const many: string[] = (Array.isArray(req.body.descriptions) ? req.body.descriptions : [req.body.description])
+      .map((d: any) => safeRichText(String(d ?? '')).trim())
+      .filter((d: string) => plainText(d));
+    if (!many.length) {
+      res.status(400).json({ error: 'Type the name of the sub checklist.' });
       return;
     }
+    if (many.length > 500) {
+      res.status(400).json({ error: 'Add at most 500 sub checklists at a time.' });
+      return;
+    }
+    const kind = ['excel', 'folder'].includes(req.body.item_kind) ? String(req.body.item_kind) : 'point';
 
     const parent = await prisma.workingItem.findUnique({ where: { working_id: workingId } });
     if (!parent) {
@@ -386,32 +400,51 @@ export const addSubItem = async (req: AuthenticatedRequest, res: Response): Prom
       where: { working_id: workingId, parent_sub_id: parentSubId },
       _max: { sno: true },
     });
+    const start = (max._max.sno || 0) + 1;
+    const subHead = String(req.body.sub_head ?? '').trim().slice(0, 500) || null;
+    const performed = req.body.procedure_performed ? safeRichText(String(req.body.procedure_performed)) : null;
 
-    const created = await prisma.subChecklistItem.create({
-      data: {
-        working_id: workingId,
-        parent_sub_id: parentSubId,
-        sno: (max._max.sno || 0) + 1,
-        description,
-        assertion: cleanAssertion(req.body.assertion),
-        is_default: false,
-        status: 'Not Started',
-        created_by: req.user?.user_id || null,
-      },
-      include: subItemInclude,
-    });
+    const createdAll = await prisma.$transaction(
+      many.map((description, i) =>
+        prisma.subChecklistItem.create({
+          data: {
+            working_id: workingId,
+            parent_sub_id: parentSubId,
+            sno: start + i,
+            description: kind === 'point' ? description : plainText(description).slice(0, 300),
+            sub_head: many.length === 1 ? subHead : null,
+            procedure_performed: many.length === 1 && kind === 'point' ? performed : null,
+            assertion: many.length === 1 ? cleanAssertion(req.body.assertion) : null,
+            item_kind: kind,
+            is_default: false,
+            status: 'Not Started',
+            created_by: req.user?.user_id || null,
+          },
+          include: subItemInclude,
+        })
+      )
+    );
+    const created = createdAll[0];
 
     await recomputeParentStatus(workingId);
-    await logActivity(req, 'ADD_SUB_CHECKLIST', created.sub_id, `Added sub checklist #${created.sno} "${plainText(description)}" to checklist ${workingId}.`);
+    const what = kind === 'excel' ? 'Excel workbook' : kind === 'folder' ? 'folder' : 'sub checklist';
+    await logActivity(
+      req,
+      many.length > 1 ? 'IMPORT_SUB_CHECKLIST' : 'ADD_SUB_CHECKLIST',
+      created.sub_id,
+      many.length > 1
+        ? `Imported ${many.length} ${what}s into checklist ${workingId}.`
+        : `Added ${what} #${created.sno} "${plainText(many[0]).slice(0, 200)}" to checklist ${workingId}.`
+    );
 
-    res.status(201).json({ success: true, data: created });
+    res.status(201).json({ success: true, data: { ...created, has_workbook: false, template: null }, created: createdAll.length });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 };
 
 // Fields whose change on a reviewed point means it has to be reviewed again
-const CONTENT_FIELDS = ['description', 'assertion', 'working_paper_ref', 'observations_remarks'];
+const CONTENT_FIELDS = ['description', 'sub_head', 'procedure_performed', 'assertion', 'working_paper_ref', 'observations_remarks'];
 
 // PUT /sub-items/:subId
 export const updateSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
@@ -423,8 +456,49 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
       return;
     }
 
-    const { description, status, working_paper_ref, observations_remarks, query_comment, assertion } = req.body;
+    const { description, status, working_paper_ref, observations_remarks, query_comment, assertion, sub_head, procedure_performed, is_hidden, item_kind } =
+      req.body;
     const data: any = {};
+
+    if (sub_head !== undefined) {
+      if (existing.is_default && !canEditPredefined(req.user?.role)) {
+        res.status(403).json({ error: 'Only a Partner, Admin or Manager can edit predefined checklist points.' });
+        return;
+      }
+      const v = String(sub_head || '').replace(/\s+/g, ' ').trim().slice(0, 500) || null;
+      if (v !== existing.sub_head) data.sub_head = v;
+    }
+    if (procedure_performed !== undefined) {
+      const v = safeRichText(String(procedure_performed || ''));
+      const next = plainText(v) ? v : null;
+      if (next !== existing.procedure_performed) data.procedure_performed = next;
+    }
+    if (is_hidden !== undefined) {
+      if (!canEditPredefined(req.user?.role)) {
+        res.status(403).json({ error: 'Only a Partner, Admin or Manager can hide sub checklists.' });
+        return;
+      }
+      data.is_hidden = !!is_hidden;
+    }
+    // Excel workbook <-> Word document. An empty workbook can become a Word document; going back to
+    // Excel drops the Word text (the screen asks first).
+    if (item_kind !== undefined && item_kind !== existing.item_kind) {
+      if (existing.item_kind === 'folder' || !['point', 'excel'].includes(item_kind)) {
+        res.status(400).json({ error: 'Only a workbook or a document can be switched between Excel and Word.' });
+        return;
+      }
+      if (item_kind === 'point' && existing.workbook_key && !req.body.discard_workbook) {
+        res.status(409).json({ error: 'This workbook has saved data. Clear it before switching to Word.' });
+        return;
+      }
+      data.item_kind = item_kind;
+      if (item_kind === 'point') {
+        data.workbook_key = null;
+        data.workbook_updated_at = null;
+      } else {
+        data.procedure_performed = null;
+      }
+    }
 
     if (description !== undefined) {
       // Predefined (master checklist) points: Partner, Admin and Manager levels may edit them
@@ -432,7 +506,9 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
         res.status(403).json({ error: 'Only a Partner, Admin or Manager can edit predefined checklist points.' });
         return;
       }
-      const d = safeRichText(String(description));
+      const raw = safeRichText(String(description));
+      // Folders and workbooks are named in plain text
+      const d = existing.item_kind === 'point' ? raw : plainText(raw).slice(0, 300);
       if (!plainText(d)) {
         res.status(400).json({ error: 'Audit procedure text cannot be empty.' });
         return;
@@ -488,10 +564,11 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
       data,
       include: subItemInclude,
     });
+    if (data.item_kind === 'point' && existing.workbook_key) await storeDelete(existing.workbook_key).catch(() => undefined);
 
-    if (data.status !== undefined) await recomputeParentStatus(existing.working_id);
+    if (data.status !== undefined || data.is_hidden !== undefined) await recomputeParentStatus(existing.working_id);
 
-    const changed = Object.keys(data).filter((k) => !['query_by', 'query_at', 'reviewed_at'].includes(k));
+    const changed = Object.keys(data).filter((k) => !['query_by', 'query_at', 'reviewed_at', 'workbook_key', 'workbook_updated_at'].includes(k));
     await logActivity(
       req,
       data.query_comment !== undefined ? 'QUERY_SHEET_COMMENT' : 'UPDATE_SUB_CHECKLIST',
@@ -501,7 +578,106 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
       }.`
     );
 
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: { ...updated, has_workbook: !!updated.workbook_key } });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// PUT /sub-items/bulk  { ids: number[], is_hidden }  (hide / show several points)
+export const bulkUpdateSubItems = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    if (!canEditPredefined(req.user?.role)) {
+      res.status(403).json({ error: 'Only a Partner, Admin or Manager can hide sub checklists.' });
+      return;
+    }
+    const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0))] as number[];
+    if (!ids.length || req.body.is_hidden === undefined) {
+      res.status(400).json({ error: 'Select at least one sub checklist.' });
+      return;
+    }
+    const subs = await prisma.subChecklistItem.findMany({ where: { sub_id: { in: ids } }, select: { sub_id: true, working_id: true } });
+    await prisma.subChecklistItem.updateMany({ where: { sub_id: { in: subs.map((x) => x.sub_id) } }, data: { is_hidden: !!req.body.is_hidden } });
+    for (const w of new Set(subs.map((x) => x.working_id))) await recomputeParentStatus(w);
+    await logActivity(req, 'UPDATE_SUB_CHECKLIST', subs[0]?.sub_id ?? 0, `${req.body.is_hidden ? 'Hid' : 'Showed'} ${subs.length} sub checklists (${subs.map((x) => x.sub_id).join(', ')}).`);
+    res.json({ success: true, updated: subs.length });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+/**
+ * PUT /working-items/:id/sub-items/import  { rows: [{ sno?, sub_head?, description?, procedure_performed?, assertion?, observations_remarks? }] }
+ * Data from a completed working paper template (Excel). A row with the S No. of an existing point
+ * updates it (only the cells that changed); a row without one adds a new point.
+ */
+export const importSubItemTemplate = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const workingId = parseInt(req.params.id, 10);
+    const parentSubId = req.body.parent_sub_id ? parseInt(req.body.parent_sub_id, 10) : null;
+    const rows: any[] = Array.isArray(req.body.rows) ? req.body.rows.slice(0, 1000) : [];
+    if (!rows.length) {
+      res.status(400).json({ error: 'The template has no rows to import.' });
+      return;
+    }
+    await ensureSubItems(workingId);
+    const current = await prisma.subChecklistItem.findMany({ where: { working_id: workingId, parent_sub_id: parentSubId } });
+    const bySno = new Map(current.map((c) => [c.sno, c]));
+    const mayEditDefaults = canEditPredefined(req.user?.role);
+    const asHtml = (v: string) =>
+      v.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!)).replace(/\r?\n/g, '<br>');
+    let updated = 0;
+    let added = 0;
+    let skipped = 0;
+    let nextSno = Math.max(0, ...current.map((c) => c.sno)) + 1;
+    for (const r of rows) {
+      const val = (k: string) => (r[k] === undefined || r[k] === null ? undefined : String(r[k]).trim());
+      const sno = parseInt(r.sno, 10);
+      const target = Number.isInteger(sno) ? bySno.get(sno) : undefined;
+      if (target) {
+        const data: any = {};
+        const desc = val('description');
+        const head = val('sub_head');
+        const perf = val('procedure_performed');
+        const obs = val('observations_remarks');
+        const asr = val('assertion');
+        const editable = !target.is_default || mayEditDefaults;
+        if (desc !== undefined && desc && plainText(desc) !== plainText(target.description) && editable && target.item_kind === 'point') data.description = asHtml(desc);
+        if (head !== undefined && (head || null) !== (target.sub_head || null) && editable) data.sub_head = head || null;
+        if (perf !== undefined && plainText(perf) !== plainText(target.procedure_performed || '')) data.procedure_performed = perf ? asHtml(perf) : null;
+        if (obs !== undefined && plainText(obs) !== plainText(target.observations_remarks || '')) data.observations_remarks = obs ? asHtml(obs) : '';
+        if (asr !== undefined && cleanAssertion(asr) !== (target.assertion || null)) data.assertion = cleanAssertion(asr);
+        if (!Object.keys(data).length) continue;
+        if (target.status === REVIEWED_STATUS) data.status = MODIFIED_SINCE_REVIEWED;
+        await prisma.subChecklistItem.update({ where: { sub_id: target.sub_id }, data });
+        updated++;
+      } else {
+        const desc = val('description') || val('sub_head');
+        if (!desc) {
+          skipped++;
+          continue;
+        }
+        await prisma.subChecklistItem.create({
+          data: {
+            working_id: workingId,
+            parent_sub_id: parentSubId,
+            sno: nextSno++,
+            description: asHtml(val('description') || desc),
+            sub_head: val('sub_head') || null,
+            procedure_performed: val('procedure_performed') ? asHtml(val('procedure_performed')!) : null,
+            observations_remarks: val('observations_remarks') ? asHtml(val('observations_remarks')!) : null,
+            assertion: cleanAssertion(val('assertion')),
+            is_default: false,
+            status: 'Not Started',
+            created_by: req.user?.user_id || null,
+          },
+        });
+        added++;
+      }
+    }
+    await recomputeParentStatus(workingId);
+    await logActivity(req, 'IMPORT_WORKING_PAPER_TEMPLATE', workingId, `Imported a working paper template into checklist ${workingId}: ${updated} updated, ${added} added.`);
+    res.json({ success: true, updated, added, skipped });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -566,10 +742,10 @@ const checkBulkStatus = (req: AuthenticatedRequest, res: Response, status: strin
 const applyBulkStatus = async (workingId: number, status: string) => {
   await ensureSubItems(workingId);
   const result = await prisma.subChecklistItem.updateMany({
-    where: { working_id: workingId, item_kind: { not: 'folder' }, status: { in: BULK_FROM[status] } },
+    where: { working_id: workingId, item_kind: { not: 'folder' }, is_hidden: false, status: { in: BULK_FROM[status] } },
     data: { status, ...(status === REVIEWED_STATUS ? { reviewed_at: new Date() } : {}) },
   });
-  const total = await prisma.subChecklistItem.count({ where: { working_id: workingId, item_kind: { not: 'folder' } } });
+  const total = await prisma.subChecklistItem.count({ where: { working_id: workingId, item_kind: { not: 'folder' }, is_hidden: false } });
   await recomputeParentStatus(workingId);
   return { updated: result.count, total };
 };
@@ -660,7 +836,7 @@ export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): P
       return;
     }
     if (!canRemove(req.user?.role)) {
-      res.status(403).json({ error: 'Only a Partner can remove sub checklist points.' });
+      res.status(403).json({ error: 'Only a Partner or Admin can remove sub checklist points.' });
       return;
     }
 
@@ -895,7 +1071,7 @@ export const deleteSubItemAttachment = async (req: AuthenticatedRequest, res: Re
       return;
     }
     if (!canRemove(req.user?.role)) {
-      res.status(403).json({ error: 'Only a Partner can remove attachments.' });
+      res.status(403).json({ error: 'Only a Partner or Admin can remove attachments.' });
       return;
     }
     await prisma.attachment.delete({ where: { attachment_id: id } });

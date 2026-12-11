@@ -56,6 +56,21 @@ const STATEMENTS = [
    )`,
   `CREATE INDEX IF NOT EXISTS "checklist_files_checklist_item_id_idx" ON "checklist_files"("checklist_item_id")`,
   `CREATE INDEX IF NOT EXISTS "checklist_files_parent_id_idx" ON "checklist_files"("parent_id")`,
+  // Client feedback, 11 Dec 2026 (Agasax pointers): client CIN + business description, audit period,
+  // checklist heading layout, rename / hide of checklists and points, Sub-Head and Procedures Performed
+  `ALTER TABLE "clients" ADD COLUMN IF NOT EXISTS "cin" TEXT`,
+  `ALTER TABLE "clients" ADD COLUMN IF NOT EXISTS "business_description" TEXT`,
+  `ALTER TABLE "audit_engagements" ADD COLUMN IF NOT EXISTS "period_from" TIMESTAMP(3)`,
+  `ALTER TABLE "audit_engagements" ADD COLUMN IF NOT EXISTS "period_to" TIMESTAMP(3)`,
+  `ALTER TABLE "audit_engagements" ADD COLUMN IF NOT EXISTS "checklist_layout" JSONB NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE "checklist_items" ADD COLUMN IF NOT EXISTS "kind" TEXT NOT NULL DEFAULT 'item'`,
+  `ALTER TABLE "working_items" ADD COLUMN IF NOT EXISTS "custom_title" TEXT`,
+  `ALTER TABLE "working_items" ADD COLUMN IF NOT EXISTS "custom_ref" TEXT`,
+  `ALTER TABLE "working_items" ADD COLUMN IF NOT EXISTS "is_hidden" BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "sub_head" TEXT`,
+  `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "procedure_performed" TEXT`,
+  `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "legacy_description" TEXT`,
+  `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "is_hidden" BOOLEAN NOT NULL DEFAULT false`,
   // Points never use "Started" any more (Dec 2026): legacy values go back to Not Started
   `UPDATE "sub_checklist_items" SET "status" = 'Not Started' WHERE "status" IN ('Started', 'In Progress')`,
 ];
@@ -66,6 +81,14 @@ export const ensureSchema = (): Promise<void> => {
   if (!ready) {
     ready = (async () => {
       for (const sql of STATEMENTS) await prisma.$executeRawUnsafe(sql);
+      // One-time data changes (idempotent). A failure is logged and never blocks the app.
+      try {
+        const { restructureStatutoryLibrary } = await import('./statutory-restructure');
+        const done = await restructureStatutoryLibrary();
+        if (done.length) console.log('[schema-guard] Statutory checklist restructured:', done.join('; '));
+      } catch (err: any) {
+        console.error('[schema-guard] Statutory restructure failed:', err?.message || err);
+      }
     })().catch((err) => {
       ready = null; // retry on the next request
       throw err;

@@ -30,7 +30,11 @@ import {
  * subset of HTML; older plain-text values are still shown as text (with clickable links).
  */
 
-const ALLOWED_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'A', 'FONT', 'SUB', 'SUP', 'BLOCKQUOTE']);
+const ALLOWED_TAGS = new Set([
+  'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'A', 'FONT', 'SUB', 'SUP', 'BLOCKQUOTE',
+  // Word-style documents: headings, tables, rules
+  'H1', 'H2', 'H3', 'H4', 'HR', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH',
+]);
 const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'SVG', 'MATH', 'TEMPLATE', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'IMG', 'VIDEO', 'AUDIO']);
 const FONT_FAMILIES = ['Aptos', 'Calibri', 'Arial', 'Segoe UI', 'Times New Roman', 'Georgia', 'Courier New', 'Verdana'];
 const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.\s,%]+\)|[a-z]{3,20})$/i;
@@ -47,9 +51,12 @@ const SAFE_STYLE: Record<string, RegExp> = {
   'margin-left': /^\d{1,3}px$/,
   'padding-left': /^\d{1,3}px$/,
 };
+SAFE_STYLE['border'] = /^[\w\s#.(),%-]{1,60}$/;
+SAFE_STYLE['width'] = /^\d{1,4}(px|%)$/;
+SAFE_STYLE['vertical-align'] = /^(top|middle|bottom)$/i;
 const URL_IN_TEXT = /(https?:\/\/[^\s<>"')\]]+)/g;
 
-export const looksLikeHtml = (v: string) => /<\/?(b|strong|i|em|u|s|br|p|div|span|ul|ol|li|a|font)\b[^>]*>/i.test(v || '');
+export const looksLikeHtml = (v: string) => /<\/?(b|strong|i|em|u|s|br|p|div|span|ul|ol|li|a|font|h[1-4]|hr|table|tr|td|th)\b[^>]*>/i.test(v || '');
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
@@ -126,6 +133,8 @@ export const sanitizeHtml = (html: string, linkify = false): string => {
         } else if (el.tagName === 'FONT' && name === 'size' && /^[1-7]$/.test(attr.value)) {
           /* keep */
         } else if (el.tagName === 'FONT' && name === 'face' && /^[\w\s,"'-]{1,80}$/.test(attr.value)) {
+          /* keep */
+        } else if ((el.tagName === 'TD' || el.tagName === 'TH') && (name === 'colspan' || name === 'rowspan') && /^\d{1,2}$/.test(attr.value)) {
           /* keep */
         } else {
           el.removeAttribute(attr.name);

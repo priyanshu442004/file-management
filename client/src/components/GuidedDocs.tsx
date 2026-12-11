@@ -96,18 +96,23 @@ const DocViewer: React.FC<{ doc: Doc; onClose: () => void }> = ({ doc, onClose }
   );
 };
 
-export const GuidedDocsDialog: React.FC<{ workingId: number; folderId: number | null; folderName?: string; onClose: () => void }> = ({
-  workingId,
-  folderId,
-  folderName,
-  onClose,
-}) => {
+export const GuidedDocsDialog: React.FC<{
+  workingId?: number;
+  /** a statutory section's own documents (checklist page heading) */
+  checklistItemId?: number;
+  folderId: number | null;
+  folderName?: string;
+  onClose: () => void;
+}> = ({ workingId, checklistItemId, folderId, folderName, onClose }) => {
   const [viewing, setViewing] = useState<Doc | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { data: docs, isLoading } = useQuery<Doc[]>({
-    queryKey: ['guidedDocs', workingId, folderId],
-    queryFn: async () => (await api.get(`/working-items/${workingId}/guided-docs`, { params: folderId ? { folder: folderId } : {} })).data.data,
+    queryKey: ['guidedDocs', workingId, checklistItemId, folderId],
+    queryFn: async () =>
+      checklistItemId
+        ? (await api.get(`/checklist-items/${checklistItemId}/guided-docs`)).data.data
+        : (await api.get(`/working-items/${workingId}/guided-docs`, { params: folderId ? { folder: folderId } : {} })).data.data,
     staleTime: 5 * 60 * 1000,
   });
 
