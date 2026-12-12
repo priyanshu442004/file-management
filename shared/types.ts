@@ -369,6 +369,31 @@ export const INCORPORATION_TYPES = [
   'Others',
 ] as const;
 
+/**
+ * Key persons of each nature of incorporation (stored in client_constitution_members.member_role):
+ * directors of a company, the proprietor, partners of a firm, the karta of an HUF, and so on.
+ * `single` types have exactly one such person.
+ */
+export const CONSTITUTION_ROLES: Record<string, { role: string; plural: string; single?: boolean }> = {
+  'Public Limited Company': { role: 'Director', plural: 'Directors' },
+  'Private Limited Company': { role: 'Director', plural: 'Directors' },
+  'One Person Company (OPC)': { role: 'Proprietor', plural: 'Proprietor', single: true },
+  'Section 8 Company': { role: 'Director', plural: 'Directors' },
+  'Limited Liability Partnership (LLP)': { role: 'Designated Partner', plural: 'Designated Partners' },
+  'Partnership Firm': { role: 'Partner', plural: 'Partners' },
+  'Sole Proprietorship': { role: 'Proprietor', plural: 'Proprietor', single: true },
+  'Hindu Undivided Family (HUF)': { role: 'Karta', plural: 'Karta', single: true },
+  Trust: { role: 'Trustee', plural: 'Trustees' },
+  Society: { role: 'Office Bearer', plural: 'Office Bearers' },
+  'Association of Persons (AOP) / BOI': { role: 'Member', plural: 'Members' },
+  'Co-operative Society': { role: 'Office Bearer', plural: 'Office Bearers' },
+  'Government / PSU': { role: 'Director', plural: 'Directors' },
+  'Foreign Company / Branch': { role: 'Authorised Representative', plural: 'Authorised Representatives' },
+  Individual: { role: 'Individual', plural: 'Individual', single: true },
+  Others: { role: 'Key Person', plural: 'Key Persons' },
+};
+export const constitutionRole = (type?: string | null) => (type ? CONSTITUTION_ROLES[type] || CONSTITUTION_ROLES.Others : null);
+
 /** Per-engagement layout of the checklist headings (rename / hide / add / order). */
 export type ChecklistHeading = { name: string; hidden?: boolean; order?: number; added?: boolean };
 

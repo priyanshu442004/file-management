@@ -698,7 +698,7 @@ const StatusList: React.FC<{ value: string; current: string; canReview: boolean;
 /**
  * Word-style editor for one sub checklist point: Sub-Head, Audit Procedure and Procedures Performed
  * on a page, with the client as the title. Assertions, attachments and status sit in the status bar
- * as compact dropdowns. Import / download Word; statutory points can switch to Excel.
+ * as compact dropdowns. Import / download Word; an empty point can switch to Excel (and an empty workbook back to Word).
  */
 const SubPointEditor: React.FC<{
   sub: any;
@@ -2378,7 +2378,7 @@ export const SubChecklist: React.FC = () => {
               key={sub.sub_id}
               sub={sub}
               clientName={detail.engagement?.client?.client_name || 'Client'}
-              onSwitchToExcel={detail.file_based ? (hasText) => (hasText ? setConfirmToExcel(sub) : convertKind(sub, 'excel')) : undefined}
+              onSwitchToExcel={(hasText) => (hasText ? setConfirmToExcel(sub) : convertKind(sub, 'excel'))}
               canEditProcedure={canEditDesc(sub)}
               canReview={isReviewer}
               isPartner={isPartner}

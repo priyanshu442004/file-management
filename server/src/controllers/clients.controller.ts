@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
-import { canRemove } from '../../../shared/types';
+import { canRemove, constitutionRole } from '../../../shared/types';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z0-9]{13}$/;
@@ -23,6 +23,7 @@ const REGISTRATION_DOC_TYPES = ['AOA', 'MOA', 'Others'];
 const clientInclude = {
   _count: { select: { engagements: true, documents: true } },
   points_of_contact: { orderBy: [{ is_primary: 'desc' as const }, { poc_id: 'asc' as const }] },
+  constitution_members: { orderBy: { member_id: 'asc' as const } },
   engagements: {
     select: {
       engagement_id: true,
@@ -72,6 +73,32 @@ const normalizeContacts = (raw: any): { contacts: Contact[]; error?: string } =>
   const primaryIdx = contacts.findIndex((c) => c.is_primary);
   contacts.forEach((c, i) => (c.is_primary = i === (primaryIdx >= 0 ? primaryIdx : 0)));
   return { contacts };
+};
+
+type Member = { member_role: string; name: string; mobile: string | null; email: string | null; address: string | null; pan: string | null };
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+/**
+ * Key persons of the nature of incorporation (directors, proprietor, partners, karta...).
+ * Returns null when the request does not send the list (older callers): saved persons are then kept.
+ */
+const normalizeMembers = (raw: any, constitutionType: any): { members: Member[] | null; error?: string } => {
+  if (raw === undefined) return { members: null };
+  const info = constitutionRole(constitutionType ? String(constitutionType) : null);
+  const members: Member[] = parseArray(raw)
+    .map((m: any) => ({
+      member_role: info?.role || String(m?.member_role || 'Key Person').slice(0, 60),
+      name: String(m?.name || '').trim().slice(0, 200),
+      mobile: String(m?.mobile || '').trim().slice(0, 40) || null,
+      email: String(m?.email || '').trim().toLowerCase().slice(0, 200) || null,
+      address: String(m?.address || '').trim().slice(0, 500) || null,
+      pan: String(m?.pan || '').trim().toUpperCase().slice(0, 10) || null,
+    }))
+    .filter((m) => m.name);
+  if (info?.single && members.length > 1) return { members, error: `Only one ${info.role} can be entered for this nature of incorporation.` };
+  const badPan = members.find((m) => m.pan && !PAN_REGEX.test(m.pan));
+  if (badPan) return { members, error: `PAN of ${badPan.name} is not valid (10 characters, e.g. ABCDE1234F).` };
+  return { members };
 };
 
 const normalizeGst = (raw: any): { regs: GstReg[]; error?: string } => {
@@ -184,10 +211,17 @@ export const createClient = async (req: AuthenticatedRequest, res: Response): Pr
       return;
     }
 
+    const { members, error: mErr } = normalizeMembers(body.constitution_members, body.constitution_type);
+    if (mErr) {
+      res.status(400).json({ error: mErr });
+      return;
+    }
+
     const newClient = await prisma.client.create({
       data: {
         ...buildClientData(body, contacts, regs),
         points_of_contact: { create: contacts.map((c) => ({ ...c, is_primary: !!c.is_primary })) },
+        ...(members?.length ? { constitution_members: { create: members } } : {}),
       },
       include: clientInclude,
     });
@@ -255,20 +289,42 @@ export const updateClient = async (req: AuthenticatedRequest, res: Response): Pr
       res.status(400).json({ error: gErr });
       return;
     }
-    // Removing saved contacts or GST registrations is reserved for partners
+    const { members, error: mErr } = normalizeMembers(body.constitution_members, body.constitution_type);
+    if (mErr) {
+      res.status(400).json({ error: mErr });
+      return;
+    }
+    // Removing saved contacts, GST registrations or key persons is reserved for partners
     if (!canRemove(req.user?.role)) {
       const before = await prisma.client.findUnique({
         where: { client_id: clientId },
-        select: { gst_registrations: true, _count: { select: { points_of_contact: true } } },
+        select: { gst_registrations: true, constitution_type: true, _count: { select: { points_of_contact: true, constitution_members: true } } },
       });
       const beforeGst = Array.isArray(before?.gst_registrations) ? (before!.gst_registrations as any[]).length : 0;
-      if (before && (contacts.length < before._count.points_of_contact || regs.length < beforeGst)) {
-        res.status(403).json({ error: 'Only a Partner can remove saved contacts or GST registrations.' });
+      // Changing the nature of incorporation replaces its persons, so that is not counted as a removal
+      const sameType = (before?.constitution_type || '') === String(body.constitution_type || '');
+      const fewerMembers = members !== null && sameType && members.length < (before?._count.constitution_members || 0);
+      if (before && (contacts.length < before._count.points_of_contact || regs.length < beforeGst || fewerMembers)) {
+        res.status(403).json({ error: 'Only a Partner can remove saved contacts, GST registrations or key persons.' });
         return;
       }
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      if (members !== null) {
+        // Keep fields this form does not edit (Aadhaar, photo) for persons that are still listed
+        const old = await tx.clientConstitutionMember.findMany({ where: { client_id: clientId } });
+        const byName = new Map(old.map((o) => [o.name.trim().toLowerCase(), o]));
+        await tx.clientConstitutionMember.deleteMany({ where: { client_id: clientId } });
+        if (members.length) {
+          await tx.clientConstitutionMember.createMany({
+            data: members.map((m) => {
+              const o = byName.get(m.name.toLowerCase());
+              return { ...m, client_id: clientId, aadhar: o?.aadhar ?? null, profile_pic_key: o?.profile_pic_key ?? null, is_alternative: o?.is_alternative ?? false };
+            }),
+          });
+        }
+      }
       await tx.clientPointOfContact.deleteMany({ where: { client_id: clientId } });
       return tx.client.update({
         where: { client_id: clientId },

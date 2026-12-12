@@ -3,7 +3,7 @@ import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { MANAGEMENT_ROLES, hasRole, canRemove, INCORPORATION_TYPES } from '@shared/types';
+import { MANAGEMENT_ROLES, hasRole, canRemove, INCORPORATION_TYPES, constitutionRole } from '@shared/types';
 import { openProtectedFile } from '../utils/links';
 import {
   Building2,
@@ -107,8 +107,11 @@ const TAN_REGEX = /^[A-Z]{4}[0-9]{5}[A-Z]$/;
 
 type GstRow = { state_code: string; state: string; gstin: string; address: string; saved?: boolean };
 type ContactRow = { name: string; mobile: string; email: string; address: string; is_primary: boolean; saved?: boolean };
+type MemberRow = { name: string; mobile: string; email: string; pan: string; address: string; saved?: boolean };
 type DocRow = { key: number; document_type: 'AOA' | 'MOA' | 'Others'; other_specify: string; files: File[] };
 
+const emptyMember = (): MemberRow => ({ name: '', mobile: '', email: '', pan: '', address: '' });
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const emptyContact = (primary = false): ContactRow => ({ name: '', mobile: '', email: '', address: '', is_primary: primary });
 let docKey = 1;
 const emptyDoc = (type: DocRow['document_type'] = 'AOA'): DocRow => ({ key: docKey++, document_type: type, other_specify: '', files: [] });
@@ -153,6 +156,8 @@ export const Clients: React.FC = () => {
   const [gstRows, setGstRows] = useState<GstRow[]>([]);
   const [stateToAdd, setStateToAdd] = useState('');
   const [contacts, setContacts] = useState<ContactRow[]>([emptyContact(true)]);
+  const [members, setMembers] = useState<MemberRow[]>([emptyMember()]);
+  const role = constitutionRole(incorporation); // key person label of the chosen nature of incorporation
   const [docRows, setDocRows] = useState<DocRow[]>([emptyDoc('AOA'), emptyDoc('MOA')]);
 
   const { data: clients, isLoading } = useQuery<any[]>({
@@ -181,6 +186,7 @@ export const Clients: React.FC = () => {
     setGstRows([]);
     setStateToAdd('');
     setContacts([emptyContact(true)]);
+    setMembers([emptyMember()]);
     setDocRows([emptyDoc('AOA'), emptyDoc('MOA')]);
     setErrorMsg(null);
   };
@@ -226,6 +232,15 @@ export const Clients: React.FC = () => {
       pocs.push({ name: c.contact_person, mobile: c.phone || '', email: c.email || '', address: '', is_primary: true });
     }
     setContacts(pocs.length ? pocs : [emptyContact(true)]);
+    const mems = (c.constitution_members || []).map((m: any) => ({
+      name: m.name || '',
+      mobile: m.mobile || '',
+      email: m.email || '',
+      pan: m.pan || '',
+      address: m.address || '',
+      saved: true,
+    }));
+    setMembers(mems.length ? mems : [emptyMember()]);
     setDocRows([emptyDoc('AOA')]);
     setShowModal(true);
   };
@@ -286,6 +301,16 @@ export const Clients: React.FC = () => {
       setErrorMsg('Please correct the GST registration details.');
       return;
     }
+    const filledMembers = members.filter((m) => m.name.trim());
+    if (role && filledMembers.length === 0) {
+      setErrorMsg(`Enter the ${role.role.toLowerCase()} details under Nature of Incorporation.`);
+      return;
+    }
+    const badPan = filledMembers.find((m) => m.pan && !PAN_REGEX.test(m.pan));
+    if (badPan) {
+      setErrorMsg(`PAN of ${badPan.name.trim()} must be 10 characters (e.g. ABCDE1234F).`);
+      return;
+    }
     if (!contacts.some((c) => c.name.trim())) {
       setErrorMsg('Add at least one point of contact.');
       return;
@@ -311,6 +336,7 @@ export const Clients: React.FC = () => {
         address,
         gst_registrations: gstRows,
         points_of_contact: contacts.filter((c) => c.name.trim()),
+        constitution_members: (role?.single ? filledMembers.slice(0, 1) : filledMembers).map(({ saved, ...m }) => m),
       };
       const res = editing ? await api.put(`/clients/${editing.client_id}`, payload) : await api.post('/clients', payload);
       const clientId = res.data.data.client_id;
@@ -588,21 +614,7 @@ export const Clients: React.FC = () => {
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Nature of Incorporation *</label>
-                    <select required value={incorporation} onChange={(e) => setIncorporation(e.target.value)} className={inputCls}>
-                      <option value="">Select type of entity</option>
-                      {INCORPORATION_TYPES.map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                      {incorporation && !(INCORPORATION_TYPES as readonly string[]).includes(incorporation) && (
-                        <option value={incorporation}>{incorporation}</option>
-                      )}
-                    </select>
-                  </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block font-semibold text-slate-700 mb-1">Nature of Business *</label>
                     <select
                       required
@@ -801,10 +813,114 @@ export const Clients: React.FC = () => {
                 )}
               </div>
 
-              {/* 3. Points of Contact */}
+              {/* 3. Nature of Incorporation and its key persons (directors, proprietor, partners, karta...) */}
               <div className="space-y-3">
                 <SectionTitle
                   n={3}
+                  title="Nature of Incorporation"
+                  right={
+                    role && !role.single ? (
+                      <button
+                        type="button"
+                        onClick={() => setMembers((prev) => [...prev, emptyMember()])}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[11px] cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" /> Add {role.role}
+                      </button>
+                    ) : undefined
+                  }
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Nature of Incorporation *</label>
+                    <select required value={incorporation} onChange={(e) => setIncorporation(e.target.value)} className={inputCls}>
+                      <option value="">Select type of entity</option>
+                      {INCORPORATION_TYPES.map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                      {incorporation && !(INCORPORATION_TYPES as readonly string[]).includes(incorporation) && (
+                        <option value={incorporation}>{incorporation}</option>
+                      )}
+                    </select>
+                  </div>
+                  {role && (
+                    <p className="sm:col-span-2 self-end pb-2 text-[11px] text-slate-500">
+                      {role.single ? `Enter the ${role.role.toLowerCase()}'s details below.` : `Enter the ${role.plural.toLowerCase()}' details below. Use Add ${role.role} for more than one.`}
+                    </p>
+                  )}
+                </div>
+                {role && (
+                  <div className="space-y-2">
+                    {(role.single ? members.slice(0, 1) : members).map((m, idx) => (
+                      <div key={idx} className="p-3 rounded-xl border space-y-2 bg-indigo-50/40 border-indigo-200">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-slate-700">
+                            {role.role}
+                            {!role.single && members.length > 1 ? ` ${idx + 1}` : ''}
+                          </span>
+                          {!role.single && members.length > 1 && (isPartner || !m.saved) && (
+                            <button
+                              type="button"
+                              onClick={() => setMembers((prev) => prev.filter((_, i) => i !== idx))}
+                              className="text-red-500 hover:text-red-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                          <input
+                            type="text"
+                            placeholder={`${role.role} name *`}
+                            required={idx === 0}
+                            value={m.name}
+                            onChange={(e) => setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+                            className={inputCls}
+                          />
+                          <input
+                            type="text"
+                            placeholder="Mobile"
+                            value={m.mobile}
+                            onChange={(e) => setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, mobile: e.target.value } : r)))}
+                            className={inputCls}
+                          />
+                          <input
+                            type="email"
+                            placeholder="Email"
+                            value={m.email}
+                            onChange={(e) => setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, email: e.target.value } : r)))}
+                            className={inputCls}
+                          />
+                          <input
+                            type="text"
+                            placeholder="PAN"
+                            maxLength={10}
+                            value={m.pan}
+                            onChange={(e) =>
+                              setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, pan: e.target.value.toUpperCase().replace(/\s/g, '') } : r)))
+                            }
+                            className={`${inputCls} font-mono uppercase ${m.pan && !PAN_REGEX.test(m.pan) ? 'border-amber-400' : ''}`}
+                          />
+                          <input
+                            type="text"
+                            placeholder="Address"
+                            value={m.address}
+                            onChange={(e) => setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, address: e.target.value } : r)))}
+                            className={`${inputCls} sm:col-span-4`}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Points of Contact */}
+              <div className="space-y-3">
+                <SectionTitle
+                  n={4}
                   title="Points of Contact"
                   right={
                     <button
@@ -874,10 +990,10 @@ export const Clients: React.FC = () => {
                 </div>
               </div>
 
-              {/* 4. Registration Certificates & Documents */}
+              {/* 5. Registration Certificates & Documents */}
               <div className="space-y-3">
                 <SectionTitle
-                  n={4}
+                  n={5}
                   title="Registration Certificates & Documents"
                   right={
                     <button
