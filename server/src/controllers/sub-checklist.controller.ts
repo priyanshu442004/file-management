@@ -19,6 +19,7 @@ import { head as blobHead, get as blobGet } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 import { SPACES_ENABLED, presignUpload, headObject, getObject, storeDelete } from '../lib/storage';
+import { ensureChecklistTables, resolveTableCell } from './checklist-tables.controller';
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
@@ -95,7 +96,8 @@ const attachmentSelect = {
 const subItemInclude = {
   creator: { select: { user_id: true, name: true, role: true } },
   query_user: { select: { user_id: true, name: true, role: true } },
-  attachments: { select: attachmentSelect, orderBy: { uploaded_at: 'asc' as const } },
+  // Files of a table cell belong to that cell, not to the point's own list
+  attachments: { where: { table_row_id: null }, select: attachmentSelect, orderBy: { uploaded_at: 'asc' as const } },
 };
 
 /** Creates the default (non-modifiable) sub-checklist points for a working item, once. */
@@ -301,6 +303,7 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
     }
 
     await ensureSubItems(workingId);
+    await ensureChecklistTables(workingId).catch(() => undefined);
 
     const item = await prisma.workingItem.findUnique({
       where: { working_id: workingId },
@@ -334,12 +337,27 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
     const docsIn = new Map<number, number>();
     templates.forEach((t) => t.kind === 'doc' && t.parent_id && docsIn.set(t.parent_id, (docsIn.get(t.parent_id) || 0) + 1));
     const byId = new Map(templates.map((t) => [t.file_id, t]));
+    const tableIds = item.sub_items.filter((s) => s.item_kind === 'table').map((s) => s.sub_id);
+    const tableInfo = new Map<number, { pages: number; entries: number }>();
+    if (tableIds.length) {
+      const tables = await prisma.checklistTable.findMany({
+        where: { sub_id: { in: tableIds } },
+        select: { sub_id: true, columns: true, _count: { select: { rows: true } } },
+      });
+      tables.forEach((t) => {
+        const cur = tableInfo.get(t.sub_id) || { pages: 0, entries: 0 };
+        if ((t.columns as any[]).length) cur.pages += 1;
+        cur.entries += t._count.rows;
+        tableInfo.set(t.sub_id, cur);
+      });
+    }
     const sub_items = item.sub_items.map((s) => {
       const t = s.template_id ? byId.get(s.template_id) : undefined;
       return {
         ...s,
         has_workbook: !!s.workbook_key,
         doc_count: s.item_kind === 'folder' && s.template_id ? docsIn.get(s.template_id) || 0 : 0,
+        table_info: s.item_kind === 'table' ? tableInfo.get(s.sub_id) || { pages: 0, entries: 0 } : null,
         template:
           t && t.kind === 'excel'
             ? { file_id: t.file_id, name: t.name, file_size: t.file_size, has_view: !!t.view_key }
@@ -483,7 +501,7 @@ export const updateSubItem = async (req: AuthenticatedRequest, res: Response): P
     // Excel workbook <-> Word document. An empty workbook can become a Word document; going back to
     // Excel drops the Word text (the screen asks first).
     if (item_kind !== undefined && item_kind !== existing.item_kind) {
-      if (existing.item_kind === 'folder' || !['point', 'excel'].includes(item_kind)) {
+      if (existing.item_kind === 'folder' || existing.item_kind === 'table' || !['point', 'excel'].includes(item_kind)) {
         res.status(400).json({ error: 'Only a workbook or a document can be switched between Excel and Word.' });
         return;
       }
@@ -821,10 +839,10 @@ export const subtreeIds = async (rootIds: number[]): Promise<number[]> => {
 export const subtreeStorageKeys = async (rootIds: number[]): Promise<string[]> => {
   const ids = await subtreeIds(rootIds);
   const [atts, subs] = await Promise.all([
-    prisma.attachment.findMany({ where: { sub_id: { in: ids } }, select: { storage_key: true } }),
+    prisma.attachment.findMany({ where: { sub_id: { in: ids } }, select: { storage_key: true, work_key: true } }),
     prisma.subChecklistItem.findMany({ where: { sub_id: { in: ids }, workbook_key: { not: null } }, select: { workbook_key: true } }),
   ]);
-  return [...atts.map((a) => a.storage_key), ...subs.map((s) => s.workbook_key!)].filter(Boolean);
+  return [...atts.flatMap((a) => [a.storage_key, a.work_key || '']), ...subs.map((s) => s.workbook_key!)].filter(Boolean);
 };
 
 export const deleteSubItem = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
@@ -881,12 +899,15 @@ const safeName = (name: string) =>
 const saveAttachmentRecord = async (
   req: AuthenticatedRequest,
   sub: { sub_id: number; sno: number; working_id: number },
-  file: { name: string; key: string; size: number | null; mime: string | null }
+  file: { name: string; key: string; size: number | null; mime: string | null },
+  cell?: { table_row_id: number; cell_key: string } | null
 ) => {
   const created = await prisma.attachment.create({
     data: {
       working_id: sub.working_id,
       sub_id: sub.sub_id,
+      table_row_id: cell?.table_row_id ?? null,
+      cell_key: cell?.cell_key ?? null,
       uploaded_by: req.user!.user_id,
       file_name: file.name,
       file_url: `/api/sub-items/attachments/PENDING/file`,
@@ -898,10 +919,15 @@ const saveAttachmentRecord = async (
   const attachment = await prisma.attachment.update({
     where: { attachment_id: created.attachment_id },
     data: { file_url: `/api/sub-items/attachments/${created.attachment_id}/file` },
-    select: attachmentSelect,
+    select: { ...attachmentSelect, cell_key: true, work_updated_at: true },
   });
   await flagIfReviewed(sub.sub_id);
-  await logActivity(req, 'UPLOAD_ATTACHMENT', sub.sub_id, `Attached "${file.name}" to sub checklist #${sub.sno} of checklist ${sub.working_id}.`);
+  await logActivity(
+    req,
+    'UPLOAD_ATTACHMENT',
+    sub.sub_id,
+    `Attached "${file.name}" to ${cell ? 'a table cell of ' : ''}sub checklist #${sub.sno} of checklist ${sub.working_id}.`
+  );
   return attachment;
 };
 
@@ -924,13 +950,18 @@ export const uploadSubItemAttachment = async (req: AuthenticatedRequest, res: Re
       return;
     }
 
+    const cell = await resolveTableCell(subId, req.body?.table_row_id, req.body?.cell_key);
+    if (cell === 'invalid') {
+      res.status(400).json({ error: 'That table entry no longer exists. Please refresh.' });
+      return;
+    }
     const storageKey = await persistUploadedFile(file);
-    const attachment = await saveAttachmentRecord(req, sub, {
-      name: file.originalname,
-      key: storageKey,
-      size: file.size,
-      mime: file.mimetype || null,
-    });
+    const attachment = await saveAttachmentRecord(
+      req,
+      sub,
+      { name: file.originalname, key: storageKey, size: file.size, mime: file.mimetype || null },
+      cell
+    );
     res.status(201).json({ success: true, data: attachment });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -990,7 +1021,12 @@ export const registerSubItemAttachment = async (req: AuthenticatedRequest, res: 
       res.status(404).json({ error: 'Sub checklist not found.' });
       return;
     }
-    const already = await prisma.attachment.findFirst({ where: { storage_key: pathname }, select: attachmentSelect });
+    const cell = await resolveTableCell(subId, req.body?.table_row_id, req.body?.cell_key);
+    if (cell === 'invalid') {
+      res.status(400).json({ error: 'That table entry no longer exists. Please refresh.' });
+      return;
+    }
+    const already = await prisma.attachment.findFirst({ where: { storage_key: pathname }, select: { ...attachmentSelect, cell_key: true, work_updated_at: true } });
     if (already) {
       res.json({ success: true, data: already });
       return;
@@ -1005,7 +1041,7 @@ export const registerSubItemAttachment = async (req: AuthenticatedRequest, res: 
       key: pathname,
       size: blob.size,
       mime: String(req.body.mime_type || blob.contentType || '') || null,
-    });
+    }, cell);
     res.status(201).json({ success: true, data: attachment });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

@@ -9,6 +9,14 @@ export const todayIST = (): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dayOf = (v: any): string => String(v || '').slice(0, 10);
 const isBackDated = (v: any): boolean => !!v && dayOf(v) < todayIST();
+/** 45-day rule: the archival date must fall within MAX_WORKING_DAYS of the signing date. */
+const signingWindowError = (signing?: Date | null, archival?: Date | null): string | null => {
+  if (!signing || !archival) return null;
+  const days = Math.round((archival.getTime() - signing.getTime()) / 86_400_000);
+  return days > MAX_WORKING_DAYS
+    ? `Signing Date to Archival Date is ${days} days. The maximum allowed is ${MAX_WORKING_DAYS} days.`
+    : null;
+};
 
 // Engagement team roles chosen in "Launch Audit Engagement"
 export const TEAM_PERFORMER = 'Performer';
@@ -162,21 +170,12 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       return;
     }
 
-    if (end <= start) {
-      res.status(400).json({ error: 'End date must be strictly after the start date.' });
+    if (end < start) {
+      res.status(400).json({ error: 'The end date cannot be before the start date.' });
       return;
     }
-
-    // STRICT 45-DAY PERIOD VALIDATION (per Blueprint Non-Negotiable Rules)
-    const diffTime = Math.abs(end.getTime() - start.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays > MAX_WORKING_DAYS) {
-      res.status(400).json({
-        error: `STRICT 45-DAY AUDIT VIOLATION: Engagement duration is ${diffDays} days. The maximum allowable engagement window under regulatory audit guidelines is 45 days.`,
-      });
-      return;
-    }
+    // The 45-day limit applies from the Signing Date to the Archival Date (checked below); past
+    // start / end dates are allowed so older engagements can be entered (client feedback, Dec 2026).
 
     // Period of engagement (period under audit), e.g. 01-04-2026 to 30-09-2026
     const periodFrom = parseOptionalDate(period_from);
@@ -201,11 +200,6 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       return;
     }
 
-    // No back-dated engagements (client feedback, Dec 2026)
-    if (isBackDated(start_date)) {
-      res.status(400).json({ error: `Start date cannot be in the past (today is ${todayIST()}).` });
-      return;
-    }
 
     // Performers and reviewers are chosen explicitly (multi-select); nothing is auto-assigned
     const members: { user_id: number; role: string }[] = (Array.isArray(team_members) ? team_members : [])
@@ -243,12 +237,13 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       res.status(400).json({ error: 'Give a reason for the back-dated signing date (it is recorded in the audit trail).' });
       return;
     }
-    if (archivalDate && isBackDated(archival_date)) {
-      res.status(400).json({ error: 'The archival date cannot be in the past.' });
-      return;
-    }
     if (signingDate && archivalDate && archivalDate < signingDate) {
       res.status(400).json({ error: 'Archival date cannot be before the signing date.' });
+      return;
+    }
+    const windowError = signingWindowError(signingDate, archivalDate);
+    if (windowError) {
+      res.status(400).json({ error: windowError });
       return;
     }
 
@@ -304,7 +299,7 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
             action: 'CREATE_ENGAGEMENT',
             entity_type: 'AuditEngagement',
             entity_id: eng.engagement_id,
-            details: `Engagement ${eng.engagement_id} created with ${checklistItems.length} working items generated (Duration: ${diffDays} days).`,
+            details: `Engagement ${eng.engagement_id} created with ${checklistItems.length} working items generated (work window: ${Math.round((end.getTime() - start.getTime()) / 86_400_000)} days).`,
           },
         });
         if (signingDate && isBackDated(signing_date)) {
@@ -396,10 +391,6 @@ export const updatePartnerDates = async (req: AuthenticatedRequest, res: Respons
       res.status(400).json({ error: 'Give a reason for the back-dated signing date (it is recorded in the audit trail).' });
       return;
     }
-    if (changedTo(archivalDate, existing.archival_date) && isBackDated(req.body.archival_date)) {
-      res.status(400).json({ error: 'The archival date cannot be set to a past date.' });
-      return;
-    }
     if (req.body.signing_date && signingDate === undefined) {
       res.status(400).json({ error: 'Invalid signing date.' });
       return;
@@ -412,6 +403,11 @@ export const updatePartnerDates = async (req: AuthenticatedRequest, res: Respons
     const finalArchival = archivalDate !== undefined ? archivalDate : existing.archival_date;
     if (finalSigning && finalArchival && finalArchival < finalSigning) {
       res.status(400).json({ error: 'Archival date cannot be before the signing date.' });
+      return;
+    }
+    const windowError = signingWindowError(finalSigning, finalArchival);
+    if (windowError) {
+      res.status(400).json({ error: windowError });
       return;
     }
 

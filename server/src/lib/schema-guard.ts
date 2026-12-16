@@ -71,6 +71,64 @@ const STATEMENTS = [
   `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "procedure_performed" TEXT`,
   `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "legacy_description" TEXT`,
   `ALTER TABLE "sub_checklist_items" ADD COLUMN IF NOT EXISTS "is_hidden" BOOLEAN NOT NULL DEFAULT false`,
+  // Client feedback, 16 Dec 2026: Excel checklists as tables (rows of the sheet become columns),
+  // files on table cells with an editable working copy, and the trial balance import
+  `CREATE TABLE IF NOT EXISTS "checklist_tables" (
+     "table_id" SERIAL PRIMARY KEY,
+     "sub_id" INTEGER NOT NULL REFERENCES "sub_checklist_items"("sub_id") ON DELETE CASCADE ON UPDATE CASCADE,
+     "sort" INTEGER NOT NULL DEFAULT 0,
+     "name" TEXT NOT NULL,
+     "intro" JSONB NOT NULL DEFAULT '[]',
+     "columns" JSONB NOT NULL DEFAULT '[]',
+     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+   )`,
+  `CREATE INDEX IF NOT EXISTS "checklist_tables_sub_id_idx" ON "checklist_tables"("sub_id")`,
+  `CREATE TABLE IF NOT EXISTS "checklist_table_rows" (
+     "row_id" SERIAL PRIMARY KEY,
+     "table_id" INTEGER NOT NULL REFERENCES "checklist_tables"("table_id") ON DELETE CASCADE ON UPDATE CASCADE,
+     "sort" DOUBLE PRECISION NOT NULL DEFAULT 0,
+     "cells" JSONB NOT NULL DEFAULT '{}',
+     "created_by" INTEGER,
+     "updated_by" INTEGER,
+     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+   )`,
+  `CREATE INDEX IF NOT EXISTS "checklist_table_rows_table_id_idx" ON "checklist_table_rows"("table_id")`,
+  `ALTER TABLE "attachments" ADD COLUMN IF NOT EXISTS "table_row_id" INTEGER`,
+  `ALTER TABLE "attachments" ADD COLUMN IF NOT EXISTS "cell_key" TEXT`,
+  `ALTER TABLE "attachments" ADD COLUMN IF NOT EXISTS "work_key" TEXT`,
+  `ALTER TABLE "attachments" ADD COLUMN IF NOT EXISTS "work_updated_at" TIMESTAMP(3)`,
+  `CREATE INDEX IF NOT EXISTS "attachments_table_row_id_idx" ON "attachments"("table_row_id")`,
+  `DO $$ BEGIN
+     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'attachments_table_row_id_fkey') THEN
+       ALTER TABLE "attachments" ADD CONSTRAINT "attachments_table_row_id_fkey" FOREIGN KEY ("table_row_id")
+         REFERENCES "checklist_table_rows"("row_id") ON DELETE CASCADE ON UPDATE CASCADE;
+     END IF;
+   END $$`,
+  `CREATE TABLE IF NOT EXISTS "trial_balance_imports" (
+     "engagement_id" INTEGER PRIMARY KEY REFERENCES "audit_engagements"("engagement_id") ON DELETE CASCADE ON UPDATE CASCADE,
+     "file_name" TEXT NOT NULL,
+     "cur_label" TEXT NOT NULL,
+     "prev_label" TEXT NOT NULL,
+     "mapping" JSONB NOT NULL DEFAULT '{}',
+     "imported_by" INTEGER,
+     "imported_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+   )`,
+  `CREATE TABLE IF NOT EXISTS "trial_balance_lines" (
+     "line_id" SERIAL PRIMARY KEY,
+     "engagement_id" INTEGER NOT NULL REFERENCES "audit_engagements"("engagement_id") ON DELETE CASCADE ON UPDATE CASCADE,
+     "working_id" INTEGER REFERENCES "working_items"("working_id") ON DELETE SET NULL ON UPDATE CASCADE,
+     "sort" INTEGER NOT NULL DEFAULT 0,
+     "gl_code" TEXT,
+     "gl_description" TEXT,
+     "sch" TEXT,
+     "group_name" TEXT,
+     "sub_group" TEXT,
+     "amount_cur" DOUBLE PRECISION,
+     "amount_prev" DOUBLE PRECISION
+   )`,
+  `CREATE INDEX IF NOT EXISTS "trial_balance_lines_engagement_id_idx" ON "trial_balance_lines"("engagement_id")`,
+  `CREATE INDEX IF NOT EXISTS "trial_balance_lines_working_id_idx" ON "trial_balance_lines"("working_id")`,
   // Points never use "Started" any more (Dec 2026): legacy values go back to Not Started
   `UPDATE "sub_checklist_items" SET "status" = 'Not Started' WHERE "status" IN ('Started', 'In Progress')`,
 ];

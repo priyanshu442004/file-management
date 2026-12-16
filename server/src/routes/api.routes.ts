@@ -77,7 +77,24 @@ import {
   saveWorkbook,
   listSectionDocs,
 } from '../controllers/checklist-files.controller';
-import { pasteSubItem, pasteWorkingItem, deleteWorkingItem } from '../controllers/clipboard.controller';
+import { pasteSubItem, pasteWorkingItem, deleteWorkingItem, reorderWorkingItems } from '../controllers/clipboard.controller';
+import {
+  getSubItemTables,
+  addTableRow,
+  updateTableRow,
+  deleteTableRow,
+  reorderTableRows,
+  deleteCellAttachment,
+  getAttachmentWorkingCopy,
+  saveAttachmentWorkingCopy,
+} from '../controllers/checklist-tables.controller';
+import {
+  previewTrialBalance,
+  importTrialBalance,
+  getTrialBalanceSummary,
+  deleteTrialBalance,
+  getWorkingItemTrialBalance,
+} from '../controllers/trial-balance.controller';
 import express from 'express';
 import multer from 'multer';
 import { authenticateToken, requireRole } from '../middleware/auth';
@@ -151,6 +168,7 @@ router.get('/checklist-items/:id/guided-docs', authenticateToken, listSectionDoc
 
 // --- Checklist rows (working items) ---
 router.get('/working-items/engagement/:engagementId', authenticateToken, listWorkingItems);
+router.put('/engagements/:id/checklist-order', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), reorderWorkingItems);
 router.post('/working-items/paste', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), pasteWorkingItem);
 router.put('/working-items/bulk', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), bulkUpdateWorkingItems);
 router.delete('/working-items/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteWorkingItem);
@@ -189,6 +207,29 @@ router.post('/sub-items/:subId/attachments/token', authenticateToken, requireRol
 router.post('/sub-items/:subId/attachments/register', authenticateToken, requireRole(ALL_ROLES), registerSubItemAttachment);
 router.get('/sub-items/attachments/:id/file', authenticateToken, requireRole(ALL_ROLES), getSubItemAttachmentFile);
 router.delete('/sub-items/attachments/:id', authenticateToken, requireRole(REMOVE_ROLES), deleteSubItemAttachment);
+router.get('/sub-items/attachments/:id/working-copy', authenticateToken, requireRole(ALL_ROLES), getAttachmentWorkingCopy);
+router.put(
+  '/sub-items/attachments/:id/working-copy',
+  authenticateToken,
+  requireRole(ALL_ROLES),
+  express.raw({ type: '*/*', limit: '60mb' }),
+  saveAttachmentWorkingCopy
+);
+
+// --- Checklist tables (an Excel questionnaire filled in as a table: points are columns, entries are rows) ---
+router.get('/sub-items/:subId/tables', authenticateToken, requireRole(ALL_ROLES), getSubItemTables);
+router.post('/checklist-tables/:tableId/rows', authenticateToken, requireRole(ALL_ROLES), addTableRow);
+router.put('/checklist-tables/:tableId/row-order', authenticateToken, requireRole(ALL_ROLES), reorderTableRows);
+router.put('/checklist-table-rows/:rowId', authenticateToken, requireRole(ALL_ROLES), updateTableRow);
+router.delete('/checklist-table-rows/:rowId', authenticateToken, requireRole(ALL_ROLES), deleteTableRow);
+router.delete('/checklist-table-rows/attachments/:id', authenticateToken, requireRole(ALL_ROLES), deleteCellAttachment);
+
+// --- Trial balance (groups linked to checklist rows; shown on each row's lead schedule) ---
+router.get('/engagements/:id/trial-balance', authenticateToken, requireRole(ALL_ROLES), getTrialBalanceSummary);
+router.post('/engagements/:id/trial-balance/preview', authenticateToken, requireRole(ALL_ROLES), previewTrialBalance);
+router.post('/engagements/:id/trial-balance', authenticateToken, requireRole(ALL_ROLES), importTrialBalance);
+router.delete('/engagements/:id/trial-balance', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), deleteTrialBalance);
+router.get('/working-items/:id/trial-balance', authenticateToken, requireRole(ALL_ROLES), getWorkingItemTrialBalance);
 
 // --- Evidence & Attachments (checklist evidence) ---
 router.post('/attachments/upload', authenticateToken, upload.single('file'), uploadAttachment);

@@ -9,16 +9,20 @@ import { MANAGEMENT_ROLES, REVIEWER_ROLES, REVIEWED_STATUS, hasRole, canEditPred
 import { ContextMenu, ConfirmDialog, MenuState, MenuItem, clipboard, useClipboard } from '../components/ContextMenu';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { ClampText } from '../components/ClampText';
+import { ClientLogo } from '../components/ClientLogo';
 import { GuidedDocsDialog } from '../components/GuidedDocs';
 import { checklistPath } from '../utils/links';
 import { procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
 import { readSheetRows, namesFromRows, downloadXlsx } from '../utils/sheet';
+import { formatAmount } from '../utils/trialBalance';
+import { TrialBalanceImport } from '../components/TrialBalanceImport';
 import {
   ArrowLeft,
   Search,
   ChevronDown,
   ChevronRight,
   FileSpreadsheet,
+  Table2,
   Download,
   MessageSquareText,
   CheckCircle2,
@@ -44,6 +48,8 @@ import {
   FileDown,
   BookOpenCheck,
   Heading,
+  GripVertical,
+  Scale,
 } from 'lucide-react';
 
 const categoryOf = (wi: any) => wi.display_category || wi.checklist_item?.phase_category || 'Other Procedures';
@@ -209,6 +215,15 @@ export const EngagementChecklist: React.FC = () => {
     queryFn: async () => (await api.get(`/engagements/${engagementId}/checklist-meta`)).data.data,
     enabled: !!engagementId,
   });
+  // Imported trial balance: totals linked to each checklist row
+  const { data: tbSummary } = useQuery<any>({
+    queryKey: ['trialBalance', engagementId],
+    queryFn: async () => (await api.get(`/engagements/${engagementId}/trial-balance`)).data.data,
+    enabled: !!engagementId,
+  });
+  const tbByRow = useMemo(() => new Map<number, any>((tbSummary?.rows || []).map((r: any) => [r.working_id, r])), [tbSummary]);
+  const [showTbImport, setShowTbImport] = useState(false);
+  const [confirmRemoveTb, setConfirmRemoveTb] = useState(false);
   const { data: users } = useQuery<any[]>({
     queryKey: ['allUsersForAssignment'],
     queryFn: async () => (await api.get('/users?all=true')).data.data,
@@ -339,6 +354,112 @@ export const EngagementChecklist: React.FC = () => {
     headingAction({ action: 'order', names }, 'Heading moved.');
   };
 
+  // ---------------- Drag and drop: checklist rows (also across headings) and headings ----------------
+  type Drop = { kind: 'row'; id: number; pos: 'before' | 'after' } | { kind: 'heading'; name: string; pos: 'before' | 'after' | 'into' };
+  const [drag, setDrag] = useState<{ kind: 'row'; id: number } | { kind: 'heading'; name: string } | null>(null);
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const targetAt = (x: number, y: number, rowMode: boolean): Drop | null => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const row = rowMode ? (el?.closest('tr[data-wid]') as HTMLElement | null) : null;
+    if (row) {
+      const r = row.getBoundingClientRect();
+      return { kind: 'row', id: Number(row.dataset.wid), pos: y < r.top + r.height / 2 ? 'before' : 'after' };
+    }
+    const head = el?.closest('[data-heading]') as HTMLElement | null;
+    if (head) {
+      const r = head.getBoundingClientRect();
+      // A row dropped on a heading goes to the end of it; a heading goes before / after it
+      return { kind: 'heading', name: head.dataset.heading || '', pos: rowMode ? 'into' : y < r.top + r.height / 2 ? 'before' : 'after' };
+    }
+    return null;
+  };
+  const dropRow = async (id: number, d: Drop) => {
+    const all = categories.map((c) => ({ name: c.name, ids: c.items.map((w) => w.working_id) }));
+    const from = all.find((c) => c.ids.includes(id));
+    let target: { name: string; ids: number[] } | undefined;
+    let at = 0;
+    if (d.kind === 'row') {
+      if (d.id === id) return;
+      target = all.find((c) => c.ids.includes(d.id));
+      if (!target) return;
+      const ids = target.ids.filter((x) => x !== id);
+      at = ids.indexOf(d.id) + (d.pos === 'after' ? 1 : 0);
+      target.ids = ids;
+    } else {
+      target = all.find((c) => c.name === d.name);
+      if (!target) return;
+      target.ids = target.ids.filter((x) => x !== id);
+      at = target.ids.length;
+    }
+    const order = [...target.ids.slice(0, at), id, ...target.ids.slice(at)];
+    const before = (from?.name === target.name ? categories.find((c) => c.name === target!.name)?.items.map((w) => w.working_id) : null) || [];
+    if (before.length === order.length && before.every((x, i) => x === order[i])) return;
+    // Show the new order straight away; the server confirms it
+    queryClient.setQueryData(['workingItems', engagementId], (old: any[] | undefined) =>
+      (old || []).map((w) => {
+        const i = order.indexOf(w.working_id);
+        return i < 0 ? w : { ...w, sort_index: (i + 1) * 1024, display_category: w.checklist_item?.phase_category === target!.name ? null : target!.name };
+      })
+    );
+    setBusy(true);
+    try {
+      await api.put(`/engagements/${engagementId}/checklist-order`, { category: target.name, order });
+      if (from && from.name !== target.name) setExpanded((prev) => new Set([...prev, target!.name]));
+      setToast({ type: 'success', message: from && from.name !== target.name ? `Moved under ${target.name}.` : 'Order saved.' });
+    } catch (err) {
+      fail(err, 'Could not save the new order.');
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  const dropHeading = (name: string, d: Drop) => {
+    if (d.kind !== 'heading' || d.name === name || d.pos === 'into') return;
+    const names = headingNames.filter((n) => n !== name);
+    const at = names.indexOf(d.name) + (d.pos === 'after' ? 1 : 0);
+    names.splice(at, 0, name);
+    if (names.every((n, i) => n === headingNames[i])) return;
+    headingAction({ action: 'order', names }, 'Heading moved.');
+  };
+  /** Pointer drag (mouse, touch, pen) from a grip handle; the element under the pointer is the drop target. */
+  const startDrag = (e: React.PointerEvent, what: { kind: 'row'; id: number } | { kind: 'heading'; name: string }) => {
+    if (e.button !== 0 || !canArrange) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrag(what);
+    setDrop(null);
+    let last: Drop | null = null;
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+    const onMove = (ev: PointerEvent) => {
+      last = targetAt(ev.clientX, ev.clientY, what.kind === 'row');
+      setDrop(last);
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setDrag(null);
+      setDrop(null);
+      if (commit && last) {
+        if (what.kind === 'row') dropRow(what.id, last);
+        else dropHeading(what.name, last);
+      }
+    };
+    const onUp = (ev: PointerEvent) => {
+      last = targetAt(ev.clientX, ev.clientY, what.kind === 'row') || last;
+      finish(true);
+    };
+    const onCancel = () => finish(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  };
+  const dropLine = (pos?: 'before' | 'after' | 'into') =>
+    pos === 'before' ? 'shadow-[inset_0_3px_0_0_#2563eb]' : pos === 'after' ? 'shadow-[inset_0_-3px_0_0_#2563eb]' : pos === 'into' ? 'ring-2 ring-inset ring-blue-500' : '';
+
   // ---------------- Clipboard: cut / copy / paste checklists ----------------
   const clip = useClipboard();
   const [menu, setMenu] = useState<MenuState>(null);
@@ -426,7 +547,7 @@ export const EngagementChecklist: React.FC = () => {
   const openRow = (wi: any) => {
     // A statutory row that is a single workbook opens straight in Excel view
     const top = (wi.sub_items || []).filter((s: any) => !s.parent_sub_id && !s.is_hidden);
-    if (top.length === 1 && top[0].item_kind === 'excel') navigate(`${checklistPath(engagementId, wi.working_id)}?open=${top[0].sub_id}`);
+    if (top.length === 1 && (top[0].item_kind === 'excel' || top[0].item_kind === 'table')) navigate(`${checklistPath(engagementId, wi.working_id)}?open=${top[0].sub_id}`);
     else navigate(checklistPath(engagementId, wi.working_id));
   };
   const rowsFor = (wi: any) => (selected.has(wi.working_id) ? visibleRows.filter((r) => selected.has(r.working_id)) : [wi]);
@@ -632,7 +753,7 @@ export const EngagementChecklist: React.FC = () => {
             <ArrowLeft className="w-3.5 h-3.5" /> Audit Engagements
           </Link>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <FileSpreadsheet className="w-6 h-6 text-blue-700 shrink-0" />
+            {engagement?.client ? <ClientLogo client={engagement.client} size="md" /> : <FileSpreadsheet className="w-6 h-6 text-blue-700 shrink-0" />}
             <span className="truncate">{engagement?.client?.client_name || 'Audit Checklist'}</span>
           </h1>
           {engagement && (
@@ -701,6 +822,36 @@ export const EngagementChecklist: React.FC = () => {
           <button type="button" onClick={exportList} className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
             <FileDown className="w-3.5 h-3.5" /> Export
           </button>
+          <button
+            type="button"
+            onClick={() => setShowTbImport(true)}
+            title="Excel / CSV trial balance: each group is linked to its checklist and shown on the lead schedule"
+            className={`${btn} border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100`}
+          >
+            <Scale className="w-3.5 h-3.5" /> {tbSummary ? 'Replace Trial Balance' : 'Import Trial Balance'}
+          </button>
+          {tbSummary && (
+            <span
+              className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg bg-indigo-50/60 border border-indigo-100 text-[11px] text-indigo-800"
+              title={`Imported ${new Date(tbSummary.imported_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}${tbSummary.imported_by_name ? ` by ${tbSummary.imported_by_name}` : ''}`}
+            >
+              <span className="font-semibold truncate max-w-[180px]">{tbSummary.file_name}</span>
+              <span className="text-indigo-500">
+                · {tbSummary.lines} lines{tbSummary.unlinked ? ` · ${tbSummary.unlinked} not linked` : ''}
+              </span>
+              {canArrange && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmRemoveTb(true)}
+                  aria-label="Remove the trial balance"
+                  title="Remove the trial balance"
+                  className="p-0.5 rounded text-indigo-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
           {canArrange && hiddenRowCount > 0 && (
             <label className="inline-flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-600 cursor-pointer select-none">
               <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="accent-blue-600" /> Show hidden ({hiddenRowCount})
@@ -805,7 +956,7 @@ export const EngagementChecklist: React.FC = () => {
           </>
         ) : (
           <span className="text-slate-500">
-            Tick checklists for actions (Completed, Reviewed, edit, cut, copy, paste, move, hide, delete) · click a row to open it · right-click for more
+            Tick checklists for actions (Completed, Reviewed, edit, cut, copy, paste, move, hide, delete) · click a row to open it · drag the grip handle to reorder · right-click for more
           </span>
         )}
       </div>
@@ -828,11 +979,34 @@ export const EngagementChecklist: React.FC = () => {
             return (
               <div key={cat.name} className={`bg-white rounded-xl border shadow-xs overflow-clip ${cat.hidden ? 'border-dashed border-slate-300 opacity-70' : 'border-slate-200'}`}>
                 <div
+                  data-heading={cat.name}
                   onClick={() => toggle(cat.name)}
                   onContextMenu={(e) => headingMenu(e, cat)}
-                  className="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40"
+                  className={`flex items-center justify-between gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40 ${
+                    drop?.kind === 'heading' && drop.name === cat.name && !(drag?.kind === 'heading' && drag.name === cat.name) ? dropLine(drop.pos) : ''
+                  } ${drag?.kind === 'heading' && drag.name === cat.name ? 'opacity-40' : ''}`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
+                    {canArrange && (
+                      <button
+                        type="button"
+                        title="Drag to move this heading (or use the arrow keys)"
+                        aria-label={`Move heading ${cat.name}`}
+                        style={{ touchAction: 'none' }}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => startDrag(e, { kind: 'heading', name: cat.name })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            moveHeading(cat.name, e.key === 'ArrowUp' ? -1 : 1);
+                          }
+                        }}
+                        className="-ml-2 p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </button>
+                    )}
                     <span onClick={(e) => e.stopPropagation()} className="flex items-center">
                       <SelectAllBox checked={all} partial={some && !all} onChange={() => setMany(ids, !all)} label={`Select all checklists in ${cat.name}`} />
                     </span>
@@ -890,7 +1064,8 @@ export const EngagementChecklist: React.FC = () => {
                       <table className="w-full text-xs text-left border-collapse min-w-[1180px]">
                         <thead className="bg-slate-100">
                           <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
-                            <th className="py-2.5 pl-4 pr-1 w-10">
+                            {canArrange && <th className="py-2.5 pl-2 w-7" aria-label="Drag to reorder" />}
+                            <th className={`py-2.5 ${canArrange ? 'pl-1' : 'pl-4'} pr-1 w-10`}>
                               <SelectAllBox checked={all} partial={some && !all} onChange={() => setMany(ids, !all)} label={`Select all checklists in ${cat.name}`} />
                             </th>
                             <th className="py-2.5 px-3 w-24 text-center">Item Ref</th>
@@ -906,13 +1081,14 @@ export const EngagementChecklist: React.FC = () => {
                         <tbody className="divide-y divide-slate-100">
                           {cat.items.map((wi, idx) => {
                             const tops = (wi.sub_items || []).filter((x: any) => !x.parent_sub_id && !x.is_hidden);
-                            const single = tops.length === 1 && tops[0].item_kind === 'excel';
+                            const single = tops.length === 1 && (tops[0].item_kind === 'excel' || tops[0].item_kind === 'table');
                             const path = checklistPath(engagementId, wi.working_id);
                             const st = STATUS_STYLE[wi.status] || STATUS_STYLE['Not Started'];
                             return (
                               <tr
                                 key={wi.working_id}
                                 id={`row-${wi.working_id}`}
+                                data-wid={wi.working_id}
                                 onClick={() => openRow(wi)}
                                 onContextMenu={(e) => rowMenu(e, wi, cat.name)}
                                 className={`cursor-pointer hover:bg-blue-50/60 transition ${selected.has(wi.working_id) ? 'bg-blue-50' : idx % 2 ? 'bg-slate-50/30' : 'bg-white'} ${
@@ -921,10 +1097,33 @@ export const EngagementChecklist: React.FC = () => {
                                   clip?.kind === 'checklist' && clip.mode === 'cut' && (clip.ids || [clip.id]).includes(wi.working_id)
                                     ? 'opacity-50 outline outline-2 outline-dashed outline-blue-400 -outline-offset-2'
                                     : ''
+                                } ${drag?.kind === 'row' && drag.id === wi.working_id ? 'opacity-40' : ''} ${
+                                  drop?.kind === 'row' && drop.id === wi.working_id && drag?.kind === 'row' && drag.id !== wi.working_id ? dropLine(drop.pos) : ''
                                 }`}
-                                title={single ? 'Open in Excel view' : 'Open Sub Checklist'}
+                                title={single ? (tops[0].item_kind === 'table' ? 'Open as a table' : 'Open in Excel view') : 'Open Sub Checklist'}
                               >
-                                <td className="py-3 pl-4 pr-1 align-top" onClick={(e) => e.stopPropagation()}>
+                                {canArrange && (
+                                  <td className="py-3 pl-2 align-top" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      title="Drag to reorder or move under another heading (or use the arrow keys)"
+                                      aria-label={`Move checklist ${refOf(wi)}`}
+                                      style={{ touchAction: 'none' }}
+                                      onPointerDown={(e) => startDrag(e, { kind: 'row', id: wi.working_id })}
+                                      onKeyDown={(e) => {
+                                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                                        e.preventDefault();
+                                        const j = idx + (e.key === 'ArrowUp' ? -1 : 1);
+                                        const other = cat.items[j];
+                                        if (other) dropRow(wi.working_id, { kind: 'row', id: other.working_id, pos: e.key === 'ArrowUp' ? 'before' : 'after' });
+                                      }}
+                                      className="p-1 rounded select-none text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                    >
+                                      <GripVertical className="w-4 h-4" />
+                                    </button>
+                                  </td>
+                                )}
+                                <td className={`py-3 ${canArrange ? 'pl-1' : 'pl-4'} pr-1 align-top`} onClick={(e) => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
                                     checked={selected.has(wi.working_id)}
@@ -941,7 +1140,11 @@ export const EngagementChecklist: React.FC = () => {
                                     {titleOf(wi)}
                                   </ClampText>
                                   <span className="inline-flex items-center gap-1 mt-1.5 text-[10px] font-semibold text-blue-700">
-                                    {single ? (
+                                    {single && tops[0].item_kind === 'table' ? (
+                                      <>
+                                        <Table2 className="w-3 h-3 text-teal-700" /> <span className="text-teal-700">Table — opens as a table</span>
+                                      </>
+                                    ) : single ? (
                                       <>
                                         <FileSpreadsheet className="w-3 h-3 text-emerald-700" /> <span className="text-emerald-700">Excel workbook — opens in Excel view</span>
                                       </>
@@ -957,6 +1160,14 @@ export const EngagementChecklist: React.FC = () => {
                                       </span>
                                     )}
                                   </span>
+                                  {tbByRow.get(wi.working_id) && (
+                                    <span
+                                      className="ml-0 mt-1 flex w-fit items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold"
+                                      title={`${tbByRow.get(wi.working_id).lines} trial balance lines · ${tbSummary.prev_label}: ${formatAmount(tbByRow.get(wi.working_id).prev)}`}
+                                    >
+                                      <Scale className="w-3 h-3" /> TB {tbSummary.cur_label}: {formatAmount(tbByRow.get(wi.working_id).cur)}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-3 px-3 align-top">
                                   {wi.checklist_item.accounting_reference ? (
@@ -1183,6 +1394,38 @@ export const EngagementChecklist: React.FC = () => {
       )}
 
       {docsFor && <GuidedDocsDialog checklistItemId={docsFor.id} folderId={null} folderName={docsFor.name} onClose={() => setDocsFor(null)} />}
+      {showTbImport && (
+        <TrialBalanceImport
+          engagementId={engagementId}
+          onClose={() => setShowTbImport(false)}
+          onImported={(message) => {
+            setShowTbImport(false);
+            setToast({ type: 'success', message });
+            queryClient.invalidateQueries({ queryKey: ['trialBalance', engagementId] });
+            queryClient.invalidateQueries({ queryKey: ['workingItemTb'] });
+          }}
+          onError={(message) => setToast({ type: 'error', message })}
+        />
+      )}
+      <ConfirmDialog
+        open={confirmRemoveTb}
+        title="Remove the trial balance?"
+        message="Its figures are removed from every checklist and lead schedule of this engagement. You can import a trial balance again at any time."
+        confirmLabel="Remove trial balance"
+        danger
+        onCancel={() => setConfirmRemoveTb(false)}
+        onConfirm={async () => {
+          setConfirmRemoveTb(false);
+          try {
+            await api.delete(`/engagements/${engagementId}/trial-balance`);
+            queryClient.invalidateQueries({ queryKey: ['trialBalance', engagementId] });
+            queryClient.invalidateQueries({ queryKey: ['workingItemTb'] });
+            setToast({ type: 'success', message: 'Trial balance removed.' });
+          } catch (e) {
+            fail(e, 'Could not remove the trial balance.');
+          }
+        }}
+      />
     </div>
   );
 };

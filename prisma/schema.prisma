@@ -122,6 +122,8 @@ model AuditEngagement {
   period_from           DateTime? // period under audit
   period_to             DateTime?
   checklist_layout      Json                 @default("[]") // headings: [{ name, hidden, order, added }]
+  trial_balance         TrialBalanceImport?
+  trial_balance_lines   TrialBalanceLine[]
   created_at            DateTime             @default(now())
   additional_activities AdditionalActivity[]
   client_documents      ClientDocument[]
@@ -169,6 +171,7 @@ model WorkingItem {
   reviews                       WorkingItemReview[]
   submissions                   WorkingItemSubmission[]
   sub_items                     SubChecklistItem[]
+  trial_balance_lines           TrialBalanceLine[]
   checklist_item                ChecklistItem           @relation(fields: [checklist_item_id], references: [checklist_item_id])
   engagement                    AuditEngagement         @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
   performer                     User                    @relation("PerformedBy", fields: [performed_by], references: [user_id])
@@ -178,21 +181,27 @@ model WorkingItem {
 }
 
 model Attachment {
-  attachment_id Int               @id @default(autoincrement())
-  working_id    Int
-  uploaded_by   Int
-  file_name     String
-  file_url      String
-  storage_key   String
-  uploaded_at   DateTime          @default(now())
-  sub_id        Int?
-  file_size     Int?
-  mime_type     String?
-  uploader      User              @relation("UploadedBy", fields: [uploaded_by], references: [user_id])
-  working_item  WorkingItem       @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
-  sub_item      SubChecklistItem? @relation(fields: [sub_id], references: [sub_id], onDelete: Cascade)
+  attachment_id   Int                @id @default(autoincrement())
+  working_id      Int
+  uploaded_by     Int
+  file_name       String
+  file_url        String
+  storage_key     String
+  uploaded_at     DateTime           @default(now())
+  sub_id          Int?
+  file_size       Int?
+  mime_type       String?
+  table_row_id    Int? // a file attached to one cell of a checklist table
+  cell_key        String?
+  work_key        String? // edited working copy (workbook JSON or Word HTML) of an Excel / Word file
+  work_updated_at DateTime?
+  uploader        User               @relation("UploadedBy", fields: [uploaded_by], references: [user_id])
+  working_item    WorkingItem        @relation(fields: [working_id], references: [working_id], onDelete: Cascade)
+  sub_item        SubChecklistItem?  @relation(fields: [sub_id], references: [sub_id], onDelete: Cascade)
+  table_row       ChecklistTableRow? @relation(fields: [table_row_id], references: [row_id], onDelete: Cascade)
 
   @@index([sub_id])
+  @@index([table_row_id])
   @@map("attachments")
 }
 
@@ -351,6 +360,7 @@ model SubChecklistItem {
   creator              User?              @relation("SubItemCreator", fields: [created_by], references: [user_id], onDelete: SetNull)
   query_user           User?              @relation("SubItemQueryBy", fields: [query_by], references: [user_id], onDelete: SetNull)
   attachments          Attachment[]
+  tables               ChecklistTable[]
 
   @@index([working_id])
   @@index([parent_sub_id])
@@ -456,4 +466,71 @@ model AppSetting {
   updated_at DateTime @updatedAt
 
   @@map("app_settings")
+}
+
+/// A sub checklist point shown as tables instead of an Excel workbook: each sheet of the library
+/// workbook is one table; the numbered rows of the sheet are its columns, entries are its rows.
+model ChecklistTable {
+  table_id   Int                 @id @default(autoincrement())
+  sub_id     Int
+  sort       Int                 @default(0)
+  name       String
+  intro      Json                @default("[]") // guidance lines shown above the table
+  columns    Json                @default("[]") // [{ key, ref, label, help, group, subgroup, lead, kind, choices }]
+  created_at DateTime            @default(now())
+  sub_item   SubChecklistItem    @relation(fields: [sub_id], references: [sub_id], onDelete: Cascade)
+  rows       ChecklistTableRow[]
+
+  @@index([sub_id])
+  @@map("checklist_tables")
+}
+
+model ChecklistTableRow {
+  row_id      Int            @id @default(autoincrement())
+  table_id    Int
+  sort        Float          @default(0)
+  cells       Json           @default("{}") // { [column key]: { a?: answer, t?: text } }
+  created_by  Int?
+  updated_by  Int?
+  created_at  DateTime       @default(now())
+  updated_at  DateTime       @default(now()) @updatedAt
+  table       ChecklistTable @relation(fields: [table_id], references: [table_id], onDelete: Cascade)
+  attachments Attachment[]
+
+  @@index([table_id])
+  @@map("checklist_table_rows")
+}
+
+/// Trial balance imported into an engagement (one per engagement; a new import replaces it).
+model TrialBalanceImport {
+  engagement_id Int             @id
+  file_name     String
+  cur_label     String
+  prev_label    String
+  mapping       Json            @default("{}") // { [group]: working_id | null }
+  imported_by   Int?
+  imported_at   DateTime        @default(now())
+  engagement    AuditEngagement @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+
+  @@map("trial_balance_imports")
+}
+
+model TrialBalanceLine {
+  line_id        Int             @id @default(autoincrement())
+  engagement_id  Int
+  working_id     Int?
+  sort           Int             @default(0)
+  gl_code        String?
+  gl_description String?
+  sch            String?
+  group_name     String?
+  sub_group      String?
+  amount_cur     Float?
+  amount_prev    Float?
+  engagement     AuditEngagement @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
+  working_item   WorkingItem?    @relation(fields: [working_id], references: [working_id], onDelete: SetNull)
+
+  @@index([engagement_id])
+  @@index([working_id])
+  @@map("trial_balance_lines")
 }

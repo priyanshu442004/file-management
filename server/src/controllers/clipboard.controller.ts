@@ -32,7 +32,11 @@ const copySubTree = async (
 ): Promise<number> => {
   const src = await prisma.subChecklistItem.findUnique({
     where: { sub_id: srcId },
-    include: { attachments: true, children: { select: { sub_id: true, sno: true }, orderBy: { sno: 'asc' } } },
+    include: {
+      attachments: { where: { table_row_id: null } },
+      children: { select: { sub_id: true, sno: true }, orderBy: { sno: 'asc' } },
+      tables: { orderBy: { sort: 'asc' }, include: { rows: { orderBy: { sort: 'asc' }, include: { attachments: true } } } },
+    },
   });
   if (!src) throw new Error('The copied point no longer exists.');
 
@@ -86,6 +90,50 @@ const copySubTree = async (
       where: { attachment_id: att.attachment_id },
       data: { file_url: `/api/sub-items/attachments/${att.attachment_id}/file` },
     });
+  }
+  // A table point keeps its pages, entries and the files of each cell
+  for (const t of src.tables) {
+    const table = await prisma.checklistTable.create({
+      data: { sub_id: created.sub_id, sort: t.sort, name: t.name, intro: t.intro as any, columns: t.columns as any },
+    });
+    for (const r of t.rows) {
+      const row = await prisma.checklistTableRow.create({
+        data: { table_id: table.table_id, sort: r.sort, cells: r.cells as any, created_by: req.user?.user_id || null, updated_by: req.user?.user_id || null },
+      });
+      for (const a of r.attachments) {
+        const key = copyKey(a.storage_key);
+        try {
+          await storeCopy(a.storage_key, key);
+        } catch {
+          continue;
+        }
+        let workKey: string | null = null;
+        if (a.work_key) {
+          workKey = copyKey(a.work_key);
+          await storeCopy(a.work_key, workKey).catch(() => (workKey = null));
+        }
+        const att = await prisma.attachment.create({
+          data: {
+            working_id: targetWorkingId,
+            sub_id: created.sub_id,
+            table_row_id: row.row_id,
+            cell_key: a.cell_key,
+            uploaded_by: a.uploaded_by,
+            file_name: a.file_name,
+            file_url: 'PENDING',
+            storage_key: key,
+            file_size: a.file_size,
+            mime_type: a.mime_type,
+            work_key: workKey,
+            work_updated_at: workKey ? a.work_updated_at : null,
+          },
+        });
+        await prisma.attachment.update({
+          where: { attachment_id: att.attachment_id },
+          data: { file_url: `/api/sub-items/attachments/${att.attachment_id}/file` },
+        });
+      }
+    }
   }
   for (const c of src.children) await copySubTree(req, c.sub_id, targetWorkingId, created.sub_id, c.sno);
   return created.sub_id;
@@ -317,6 +365,49 @@ export const deleteWorkingItem = async (req: AuthenticatedRequest, res: Response
     await Promise.all([...keys, ...rowAtts.map((a) => a.storage_key)].map((k) => storeDelete(k).catch(() => undefined)));
     await log(req, 'DELETE_CHECKLIST', 'WorkingItem', id, `Deleted checklist ${wi.checklist_item.item_ref} (${id}) from engagement ${wi.engagement_id}.`);
     res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// PUT /engagements/:id/checklist-order  { category, order: [working_id, ...] }
+// Drag and drop on the engagement checklist: `order` is the complete new list of rows under one
+// heading (hidden rows included). A row dragged in from another heading moves under this one.
+export const reorderWorkingItems = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    if (!canEditPredefined(req.user?.role)) {
+      res.status(403).json({ error: 'Only a Partner, Admin or Manager can rearrange checklists.' });
+      return;
+    }
+    const engagementId = parseInt(req.params.id, 10);
+    const category = String(req.body.category || '').trim();
+    const order: number[] = Array.isArray(req.body.order) ? req.body.order.map((n: any) => parseInt(n, 10)) : [];
+    if (!category || !order.length || order.some((n) => !Number.isInteger(n)) || new Set(order).size !== order.length) {
+      res.status(400).json({ error: 'Send the heading and the full list of its checklists.' });
+      return;
+    }
+    const rows = await prisma.workingItem.findMany({
+      where: { working_id: { in: order }, engagement_id: engagementId },
+      select: { working_id: true, sort_index: true, display_category: true, checklist_item: { select: { phase_category: true, item_ref: true } } },
+    });
+    if (rows.length !== order.length) {
+      res.status(400).json({ error: 'Some of these checklists are not part of this engagement any more. Refresh and try again.' });
+      return;
+    }
+    const byId = new Map(rows.map((r) => [r.working_id, r]));
+    const updates = order
+      .map((id, i) => {
+        const r = byId.get(id)!;
+        const display_category = r.checklist_item.phase_category === category ? null : category;
+        const sort_index = (i + 1) * 1024;
+        return r.sort_index === sort_index && (r.display_category ?? null) === display_category
+          ? null
+          : prisma.workingItem.update({ where: { working_id: id }, data: { sort_index, display_category } });
+      })
+      .filter(Boolean) as any[];
+    if (updates.length) await prisma.$transaction(updates);
+    await log(req, 'REORDER_CHECKLIST', 'AuditEngagement', engagementId, `Re-ordered the checklists under "${category.slice(0, 120)}".`);
+    res.json({ success: true, updated: updates.length });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

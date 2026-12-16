@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
+import { ClientLogo } from '../components/ClientLogo';
 import { useAuth } from '../context/AuthContext';
 import { MANAGEMENT_ROLES, hasRole, canRemove, INCORPORATION_TYPES, constitutionRole } from '@shared/types';
 import { openProtectedFile } from '../utils/links';
@@ -450,17 +451,7 @@ export const Clients: React.FC = () => {
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center space-x-3 min-w-0">
-                      {client.profile_pic_url ? (
-                        <img
-                          src={client.profile_pic_url}
-                          alt={client.client_name}
-                          className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow shrink-0">
-                          {client.client_name.charAt(0)}
-                        </div>
-                      )}
+                      <ClientLogo client={client} size="md" />
                       <div className="min-w-0">
                         <h3 className="font-semibold text-slate-900 text-sm leading-tight truncate">{client.client_name}</h3>
                         <span className="text-[10px] text-slate-500 block truncate">
@@ -578,10 +569,10 @@ export const Clients: React.FC = () => {
                 <div className="flex items-end gap-3">
                   <label
                     title={picturePreview ? 'Change picture' : 'Upload company logo or photo (JPG / PNG)'}
-                    className="relative w-12 h-12 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:border-blue-400 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer group"
+                    className={`relative w-12 h-12 rounded-xl border-2 ${picturePreview ? 'border-solid border-slate-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50'} hover:border-blue-400 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer group`}
                   >
                     {picturePreview ? (
-                      <img src={picturePreview} alt="Client" className="w-full h-full object-cover" />
+                      <img src={picturePreview} alt="Client" className="max-w-[92%] max-h-[92%] object-contain" />
                     ) : (
                       <Camera className="w-5 h-5 text-slate-400 group-hover:text-blue-500" />
                     )}

@@ -11,6 +11,7 @@ import { ConfirmDialog } from './ContextMenu';
 import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw, Upload } from 'lucide-react';
 import { exportDocx } from '../utils/docx';
 import { parseCsv } from '../utils/sheet';
+import { useExcelKeys } from './excelKeys';
 
 const WORD_BLUE = '#2b579a';
 
@@ -20,8 +21,15 @@ const WORD_BLUE = '#2b579a';
  * menu, sheet tabs. Saved as gzipped sheet JSON (lossless for the app); Download exports .xlsx.
  */
 
+/** An Excel / CSV file attached to a table cell: edits are kept as a working copy beside it. */
+export type AttachedFile = { attachment_id: number; file_name: string; work_updated_at?: string | null };
+
 type Props = {
   sub: any;
+  /** open this attached file instead of the point's own workbook */
+  file?: AttachedFile;
+  /** a sheet put in fresh every time the workbook opens (the trial balance of a lead schedule) */
+  extraSheet?: { name: string; rows: (string | number | null)[][] } | null;
   canReview?: boolean;
   /** shown as the main title (the client); the workbook name goes underneath */
   clientName?: string;
@@ -260,6 +268,38 @@ export const workbookToSheets = async (file: File): Promise<any[]> => {
   return cleanSheets(parsed);
 };
 
+/** Rows -> a Fortune sheet: bold header, numbers with two decimals, sensible column widths. */
+const rowsToSheet = (name: string, rows: (string | number | null)[][], order: number, id?: string) => {
+  const numFmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const celldata: any[] = [];
+  const last = rows.length - 1;
+  rows.forEach((r, ri) =>
+    r.forEach((v, ci) => {
+      if (v === null || v === undefined || v === '') return;
+      const bold = ri === 0 || ri === last;
+      const cell: any =
+        typeof v === 'number'
+          ? { v, m: numFmt.format(v), ct: { fa: '#,##0.00', t: 'n' }, ht: 2 }
+          : { v: String(v), m: String(v), ct: { fa: 'General', t: 'g' } };
+      if (bold) cell.bl = 1;
+      if (ri === 0) cell.bg = '#eef2ff';
+      celldata.push({ r: ri, c: ci, v: cell });
+    })
+  );
+  const widths = [110, 320, 190, 230, 140, 140];
+  return {
+    name,
+    id: id || `tb-${Date.now()}`,
+    status: 0,
+    order,
+    celldata,
+    luckysheet_select_save: [{ row: [0, 0], column: [0, 0], row_focus: 0, column_focus: 0 }],
+    row: Math.max(100, rows.length + 20),
+    column: 26,
+    config: { columnlen: Object.fromEntries(widths.map((w, i) => [i, w])) },
+  };
+};
+
 const blankWorkbook = () => [{ name: 'Sheet1', id: `blank-${Date.now()}`, status: 1, order: 0, celldata: [], row: 100, column: 26, config: {} }];
 
 /** True when no sheet holds a value, formula or merge (a new, untouched workbook). */
@@ -287,6 +327,35 @@ const toStored = (sheets: any[]) =>
     data.forEach((row: any[], r: number) => row?.forEach((v: any, c: number) => v != null && celldata.push({ r, c, v })));
     return { ...rest, celldata };
   });
+
+/**
+ * What the workbook holds (cells, merges, sizes, borders, sheet names), without selection and
+ * scroll state. Compared with the copy last opened or saved to tell whether anything really changed.
+ */
+const contentSignature = (sheets: any[]): string => {
+  try {
+    return JSON.stringify(
+      (sheets || []).map((sh) => {
+        // Only what a person can change in a cell (the grid adds its own fields when a sheet is first shown)
+        const cells: any[] = [];
+        const add = (r: number, c: number, v: any) => {
+          if (v == null) return;
+          if (typeof v !== 'object') return cells.push([r, c, v]);
+          const text = Array.isArray(v.ct?.s) ? v.ct.s.map((p: any) => p?.v ?? '').join('') : null;
+          const key = [v.v ?? null, v.f || null, text, v.ct?.fa ?? null, v.bl ?? 0, v.it ?? 0, v.un ?? 0, v.cl ?? 0, v.fc ?? null, v.bg ?? null, v.ht ?? null, v.vt ?? null, v.fs ?? null, v.ff ?? null, v.tb ?? null, v.mc?.rs ?? null, v.mc?.cs ?? null];
+          if (key.every((x) => x === null || x === 0 || x === '')) return;
+          cells.push([r, c, key.map((x) => (x === null || x === undefined ? '' : String(x))).join('|')]);
+        };
+        if (Array.isArray(sh?.data)) sh.data.forEach((row: any[], r: number) => row?.forEach((v: any, c: number) => add(r, c, v)));
+        else for (const c of sh?.celldata || []) add(c.r, c.c, c.v);
+        const cfg = sh?.config || {};
+        return [sh?.name, sh?.order, sh?.hide, cells, cfg.merge, cfg.columnlen, cfg.rowlen, cfg.borderInfo, cfg.rowhidden, cfg.colhidden, sh?.images?.length];
+      })
+    );
+  } catch {
+    return String(Math.random());
+  }
+};
 
 /*
  * Word view: a read-only, document-style rendering of the workbook as it stands (unsaved edits
@@ -432,7 +501,7 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
+const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
   const [key, setKey] = useState(0);
@@ -450,10 +519,37 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
   const importRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{ name: string; sheets: any[] } | null>(null);
   const [importing, setImporting] = useState(false);
-  const title = sub.description || 'Workbook';
-  const fileBase = (sub.template?.name || title).replace(/\.[^.]+$/, '');
+  const [savedAt, setSavedAt] = useState<string | null>(file ? file.work_updated_at || null : sub.workbook_updated_at || null);
+  const baseline = useRef<string | null>(null);
+  const checkTimer = useRef<any>(null);
+  const gridHost = useRef<HTMLDivElement>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const title = file ? file.file_name : sub.description || 'Workbook';
+  const fileBase = (file ? file.file_name : sub.template?.name || title).replace(/\.[^.]+$/, '');
+  const savedUrl = file ? `/sub-items/attachments/${file.attachment_id}/working-copy` : `/sub-items/${sub.sub_id}/workbook`;
+
+  const { tip, closeTip } = useExcelKeys(gridHost, ref, !!sheets && docSheets === null, (m) => setHint(m));
+  useEffect(() => {
+    if (!hint) return;
+    const t = setTimeout(() => setHint(null), 2200);
+    return () => clearTimeout(t);
+  }, [hint]);
+
+  /** Re-checks the grid against the last opened / saved copy. */
+  const sameAsBaseline = () => {
+    if (!ref.current || baseline.current === null) return false;
+    try {
+      return contentSignature(ref.current.getAllSheets()) === baseline.current;
+    } catch {
+      return false;
+    }
+  };
 
   const loadTemplate = useCallback(async () => {
+    if (file) {
+      const buf = (await api.get(`/sub-items/attachments/${file.attachment_id}/file`, { responseType: 'arraybuffer' })).data;
+      return workbookToSheets(new File([buf], file.file_name));
+    }
     // A workbook added by the team starts as a blank sheet
     if (!sub.template) return blankWorkbook();
     const variant = sub.template.has_view ? 'view' : 'original';
@@ -464,7 +560,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
     const input = isOldXls ? buf : await slimWorkbook(buf);
     await transformExcelToFortune(new File([input], name), (s: any[]) => (parsed = s), () => undefined, { current: null });
     return cleanSheets(parsed);
-  }, [sub.template, fileBase]);
+  }, [sub.template, fileBase, file]);
 
   const load = useCallback(
     async (forceTemplate = false) => {
@@ -474,21 +570,35 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
       try {
         let data: any[] | null = null;
         if (!forceTemplate) {
-          const res = await api.get(`/sub-items/${sub.sub_id}/workbook`, { responseType: 'arraybuffer', validateStatus: (s) => s === 200 || s === 204 });
+          const res = await api.get(savedUrl, { responseType: 'arraybuffer', validateStatus: (s) => s === 200 || s === 204 });
           if (res.status === 200) {
-            data = JSON.parse(await gunzip(res.data));
-            setSource('saved');
+            try {
+              data = JSON.parse(await gunzip(res.data));
+              setSource('saved');
+            } catch {
+              // A damaged saved copy never blocks the file: open the original instead
+              data = null;
+              onToast('error', 'The saved copy could not be read, so the original opened. Save to replace the saved copy.');
+            }
           }
         }
         if (!data) {
           data = await loadTemplate();
-          setSource(sub.template ? 'template' : 'blank');
+          setSource(file ? 'template' : sub.template ? 'template' : 'blank');
         }
         if (!data.length) throw new Error('The workbook has no sheets.');
+        // The lead schedule's trial balance figures, always as last imported
+        if (extraSheet?.rows?.length) {
+          const at = data.findIndex((x) => x?.name === extraSheet.name);
+          const sheet = rowsToSheet(extraSheet.name, extraSheet.rows, at >= 0 ? data[at].order ?? at : data.length, at >= 0 ? data[at].id : undefined);
+          if (at >= 0) data[at] = sheet;
+          else data.push(sheet);
+        }
         // Exactly one sheet must be the active one
         if (!data.some((s) => s.status === 1 || s.status === '1')) data[0].status = 1;
         loadedAt.current = Date.now();
         touched.current = false;
+        baseline.current = forceTemplate ? '' : null;
         setDirty(forceTemplate);
         setSheets(data);
         setKey((k) => k + 1);
@@ -497,7 +607,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
         setError(err?.response?.status === 404 ? 'The workbook file was not found in storage.' : err?.message || 'Could not open the workbook.');
       }
     },
-    [sub.sub_id, sub.template, loadTemplate]
+    [savedUrl, sub.template, loadTemplate, file] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -519,6 +629,21 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
     }, 60);
     return () => clearTimeout(t);
   }, [sheets, key]);
+
+  // What the grid holds once it has laid itself out is the "unchanged" state
+  useEffect(() => {
+    if (!sheets) return;
+    const t = setTimeout(() => {
+      if (baseline.current !== null || !ref.current) return;
+      try {
+        baseline.current = contentSignature(ref.current.getAllSheets());
+      } catch {
+        /* grid not ready */
+      }
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [sheets, key]);
+  useEffect(() => () => clearTimeout(checkTimer.current), []);
 
   // Leaving the browser tab with unsaved work asks first
   useEffect(() => {
@@ -543,14 +668,22 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
     if (!ref.current) return;
     setSaving(true);
     try {
-      const body = await gzip(JSON.stringify(toStored(ref.current.getAllSheets())));
-      const res = (
-        await api.put(`/sub-items/${sub.sub_id}/workbook`, body, { headers: { 'Content-Type': 'application/octet-stream' } })
-      ).data;
+      const all = ref.current.getAllSheets();
+      const sig = contentSignature(all);
+      const body = await gzip(JSON.stringify(toStored(all)));
+      const res = (await api.put(savedUrl, body, { headers: { 'Content-Type': 'application/octet-stream' } })).data;
+      // What was just saved is the new "unchanged" state: closing now does not ask again
+      baseline.current = sig;
+      touched.current = false;
+      clearTimeout(checkTimer.current);
       setDirty(false);
       setSource('saved');
+      setSavedAt(res.data?.workbook_updated_at || res.data?.work_updated_at || new Date().toISOString());
       onSaved({ status_changed: !!res.status_changed, status: res.data?.status });
-      onToast('success', res.status_changed ? 'Workbook saved — marked "Modified Since Reviewed".' : 'Workbook saved.');
+      onToast(
+        'success',
+        res.status_changed ? `${file ? 'File' : 'Workbook'} saved — marked "Modified Since Reviewed".` : `${file ? 'File' : 'Workbook'} saved.`
+      );
     } catch (err: any) {
       onToast('error', err.response?.data?.error || 'Could not save the workbook.');
     } finally {
@@ -569,6 +702,15 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
   };
   const downloadOriginal = async () => {
     setDlOpen(false);
+    if (file) {
+      try {
+        const blob = (await api.get(`/sub-items/attachments/${file.attachment_id}/file?download=1`, { responseType: 'blob' })).data;
+        saveBlob(blob, file.file_name);
+      } catch {
+        onToast('error', 'Could not download the original file.');
+      }
+      return;
+    }
     if (!sub.template) return;
     try {
       const blob = (await api.get(`/checklist-files/${sub.template.file_id}/file?download=1`, { responseType: 'blob' })).data;
@@ -605,6 +747,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
     if (!imp.sheets.some((x) => x.status === 1 || x.status === '1')) imp.sheets[0].status = 1;
     setDocSheets(null);
     loadedAt.current = Date.now();
+    baseline.current = '';
     setSheets(imp.sheets);
     setKey((k) => k + 1);
     setDirty(true);
@@ -642,7 +785,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
   };
 
   const leave = () => {
-    if (dirty) setConfirmClose('close');
+    if (dirty && !sameAsBaseline()) setConfirmClose('close');
     else onClose();
   };
 
@@ -665,9 +808,11 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
           </h4>
           <p className={`text-[10px] truncate ${docSheets !== null ? 'text-blue-100/80' : 'text-emerald-100/80'}`}>
             {source === 'saved'
-              ? `Saved copy${sub.workbook_updated_at ? ` · last saved ${new Date(sub.workbook_updated_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`
+              ? `Saved copy${savedAt ? ` · last saved ${new Date(savedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`
               : source === 'template'
-              ? 'Library template — your changes are kept for this engagement once you save'
+              ? file
+                ? 'Attached file — your changes are kept with it once you save (the original upload stays as it was)'
+                : 'Library template — your changes are kept for this engagement once you save'
               : source === 'blank'
               ? 'New workbook — type, paste or import Excel / CSV, then Save'
               : 'Opening...'}
@@ -743,24 +888,24 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
                     <div className="text-[10px] text-slate-500">The document view, as a Word file</div>
                   </button>
                 )}
-                {sub.template && (
+                {(sub.template || file) && (
                   <button type="button" onClick={downloadOriginal} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
-                    <div className="font-semibold truncate">Original template</div>
-                    <div className="text-[10px] text-slate-500 truncate">{sub.template.name}</div>
+                    <div className="font-semibold truncate">{file ? 'Original file (as uploaded)' : 'Original template'}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{file ? file.file_name : sub.template.name}</div>
                   </button>
                 )}
               </div>
             </>
           )}
         </div>
-        {source === 'saved' && sub.template && (
+        {source === 'saved' && (sub.template || file) && (
           <button
             type="button"
-            title="Replace the saved copy with the original template (takes effect when you save)"
+            title={`Replace the saved copy with the original ${file ? 'file' : 'template'} (takes effect when you save)`}
             onClick={() => setConfirmClose('reset')}
             className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Template
+            <RotateCcw className="w-3.5 h-3.5" /> {file ? 'Original' : 'Template'}
           </button>
         )}
         <button
@@ -794,6 +939,7 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
             {/* The grid stays mounted (keeps edits) but is fully hidden in Word view, so its
                 scrollbars and selection box never show through the document. */}
             <div
+              ref={gridHost}
               className={`absolute inset-0 excel-view ${docSheets !== null ? 'excel-hidden pointer-events-none' : ''}`}
               aria-hidden={docSheets !== null}
               // Only typing, pasting or clicking in the grid counts as an edit (layout also reports changes)
@@ -807,11 +953,43 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
                 data={sheets}
                 lang="en"
                 onChange={() => {
-                  // The grid reports a change while it lays itself out; only count real edits
-                  if (touched.current && Date.now() - loadedAt.current > 1500) setDirty(true);
+                  // The grid reports a change while it lays itself out; only count real edits,
+                  // and only while the content differs from what was opened or last saved
+                  if (!touched.current || Date.now() - loadedAt.current <= 1500) return;
+                  setDirty(true);
+                  clearTimeout(checkTimer.current);
+                  checkTimer.current = setTimeout(() => {
+                    if (sameAsBaseline()) setDirty(false);
+                  }, 400);
                 }}
               />
             </div>
+            {/* Excel key tips (Alt, then letters) */}
+            {docSheets === null && tip && (
+              <div className="absolute top-2 right-3 z-30 w-64 rounded-xl border border-emerald-200 bg-white/95 shadow-xl p-2.5 text-xs text-slate-700" role="status">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-bold text-emerald-800">Alt {tip.path}</span>
+                  <button type="button" onClick={closeTip} className="text-[10px] text-slate-400 hover:text-slate-600 cursor-pointer">
+                    Esc to close
+                  </button>
+                </div>
+                <ul className="space-y-0.5">
+                  {tip.options.map((o) => (
+                    <li key={o.key} className="flex items-center gap-2">
+                      <kbd className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded border border-slate-300 bg-slate-50 font-mono text-[10px] font-bold text-slate-700">
+                        {o.key}
+                      </kbd>
+                      <span>{o.label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {docSheets === null && hint && !tip && (
+              <div className="absolute bottom-10 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-xs shadow-lg pointer-events-none">
+                {hint}
+              </div>
+            )}
             {docSheets !== null && <DocumentView sheets={docSheets} title={title} pageRef={pageRef} />}
           </div>
         )}
@@ -849,9 +1027,9 @@ const ExcelView: React.FC<Props> = ({ sub, clientName, onSwitchToWord, onClose, 
       />
       <ConfirmDialog
         open={confirmClose === 'reset'}
-        title="Start again from the template?"
-        message="The original template opens in place of the saved copy. Nothing is replaced until you press Save."
-        confirmLabel="Open template"
+        title={file ? 'Start again from the original file?' : 'Start again from the template?'}
+        message={`The original ${file ? 'file' : 'template'} opens in place of the saved copy. Nothing is replaced until you press Save.`}
+        confirmLabel={file ? 'Open original' : 'Open template'}
         onCancel={() => setConfirmClose(null)}
         onConfirm={() => {
           setConfirmClose(null);

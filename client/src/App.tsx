@@ -1,12 +1,16 @@
-import React, { lazy } from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { useAuth } from './context/AuthContext';
 import { Layout } from './components/layout/Layout';
 import { Login } from './pages/Login';
 
 // Pages load on demand, so the first visit only downloads the shell and the page being opened
+// A failed download (flaky network) is tried once more before the error boundary takes over
+const retry = <T,>(loader: () => Promise<T>): Promise<T> =>
+  loader().catch(() => new Promise<T>((resolve, reject) => setTimeout(() => loader().then(resolve, reject), 600)));
 const named = <K extends string>(loader: () => Promise<Record<K, React.ComponentType<any>>>, name: K) =>
-  lazy(() => loader().then((m) => ({ default: m[name] })));
+  lazy(() => retry(loader).then((m) => ({ default: m[name] })));
 export const pageLoaders = {
   dashboard: () => import('./pages/Dashboard'),
   engagements: () => import('./pages/Engagements'),
@@ -70,7 +74,11 @@ const ResetPasswordRoute: React.FC = () => {
   if (isLoading) return null;
   if (!user) return <Navigate to="/login" replace />;
   if (!user.must_change_password) return <Navigate to="/dashboard" replace />;
-  return <ResetPassword />;
+  return (
+    <Suspense fallback={null}>
+      <ResetPassword />
+    </Suspense>
+  );
 };
 
 const RoleGuard: React.FC<{ allowedRoles: UserRole[]; children: React.ReactNode }> = ({
@@ -94,7 +102,9 @@ const LegacyAuditTypesRedirect: React.FC = () => {
 };
 
 export const App: React.FC = () => {
+  const location = useLocation();
   return (
+    <ErrorBoundary fullScreen resetKey={location.pathname}>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/reset-password" element={<ResetPasswordRoute />} />
@@ -187,6 +197,7 @@ export const App: React.FC = () => {
 
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
+    </ErrorBoundary>
   );
 };
 

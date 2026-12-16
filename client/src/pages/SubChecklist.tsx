@@ -3,10 +3,8 @@ import { ScrollTable } from '../components/ScrollTable';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import axios from 'axios';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { put as blobPut } from '@vercel/blob/client';
 import {
   REVIEWER_ROLES,
   hasRole,
@@ -23,6 +21,8 @@ import { GuidedDocsDialog } from '../components/GuidedDocs';
 import { RichTextEditor, RichTextView, looksLikeHtml, plainToHtml, sanitizeHtml, isBlankHtml, htmlToText } from '../components/RichText';
 import { WordEditor, WordField, BarDropdown, toEditorHtml, fromEditorHtml } from '../components/WordEditor';
 import { AttachmentPreview } from '../components/AttachmentPreview';
+import { uploadAttachment, formatSize, fetchAttachmentBlob, MAX_ATTACHMENT_BYTES } from '../utils/attachments';
+import { TrialBalancePanel, WorkingItemTb, tbSheetRows } from '../components/TrialBalancePanel';
 import { ClampText } from '../components/ClampText';
 import { exportDocx, importDocx } from '../utils/docx';
 import { readSheetRows, namesFromRows, downloadXlsx } from '../utils/sheet';
@@ -47,6 +47,8 @@ import {
   Paperclip,
   FileText,
   ChevronDown,
+  Table2,
+  Scale,
   Loader2,
   Download,
   GripVertical,
@@ -74,6 +76,7 @@ import {
 
 // The spreadsheet grid is large: it only loads when a workbook is opened
 const ExcelView = lazy(() => import('../components/ExcelView'));
+const ChecklistTableView = lazy(() => import('../components/ChecklistTableView'));
 
 /** Current status as a colour-coded pill. */
 const StatusPill: React.FC<{ value: string; large?: boolean }> = ({ value, large }) => {
@@ -431,54 +434,6 @@ type WpAttachment = {
   uploaded_by?: number;
   uploader?: { name: string } | null;
 };
-// Any file type; large files go straight to storage (see requestSubItemUploadToken on the server)
-const MAX_ATTACHMENT_BYTES = 500 * 1024 * 1024;
-
-/** Uploads one file to a sub checklist point; returns when the attachment is saved. */
-const uploadAttachment = async (subId: number, f: File, onProgress: (pct: number) => void) => {
-  const ticket = (
-    await api.post(`/sub-items/${subId}/attachments/token`, { file_name: f.name, size: f.size, mime_type: f.type || null })
-  ).data;
-  if (ticket.mode === 'spaces') {
-    // Straight to DigitalOcean Spaces with a presigned URL (no app auth header on this request)
-    await axios.put(ticket.url, f, {
-      headers: { 'Content-Type': ticket.contentType },
-      onUploadProgress: (e) => e.total && onProgress(Math.round((e.loaded / e.total) * 100)),
-    });
-    await api.post(`/sub-items/${subId}/attachments/register`, {
-      pathname: ticket.pathname,
-      file_name: f.name,
-      mime_type: f.type || null,
-    });
-    return;
-  }
-  if (ticket.mode === 'direct') {
-    await blobPut(ticket.pathname, f, {
-      access: 'private',
-      token: ticket.token,
-      contentType: f.type || 'application/octet-stream',
-      multipart: f.size > 8 * 1024 * 1024,
-      onUploadProgress: (e) => onProgress(Math.round(e.percentage)),
-    });
-    await api.post(`/sub-items/${subId}/attachments/register`, {
-      pathname: ticket.pathname,
-      file_name: f.name,
-      mime_type: f.type || null,
-    });
-    return;
-  }
-  const fd = new FormData();
-  fd.append('file', f);
-  await api.post(`/sub-items/${subId}/attachments`, fd, {
-    onUploadProgress: (e) => e.total && onProgress(Math.round((e.loaded / e.total) * 100)),
-  });
-};
-const formatSize = (n?: number | null) =>
-  !n ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
-
-const fetchAttachmentBlob = async (id: number) =>
-  (await api.get(`/sub-items/attachments/${id}/file`, { responseType: 'blob' })).data as Blob;
-
 const WpRefCell: React.FC<{
   subId: number;
   attachments: WpAttachment[];
@@ -994,6 +949,7 @@ export const SubChecklist: React.FC = () => {
   const canEditDefaults = canEditPredefined(user?.role); // partner / admin / manager: edit predefined points, cut & paste
   const canEditDesc = (s: any) => !s.is_default || canEditDefaults;
   const [excelId, setExcelId] = useState<number | null>(null);
+  const [tableId, setTableId] = useState<number | null>(null);
   const [showDocs, setShowDocs] = useState(false);
   const [menu, setMenu] = useState<MenuState>(null);
   const [confirmMenuDelete, setConfirmMenuDelete] = useState<any | null>(null);
@@ -1033,6 +989,15 @@ export const SubChecklist: React.FC = () => {
     queryFn: async () => (await api.get(`/working-items/${workingId}/detail`)).data.data,
     enabled: !!workingId,
   });
+
+  // Trial balance lines linked to this checklist (shown on its lead schedule)
+  const { data: tb } = useQuery<WorkingItemTb | null>({
+    queryKey: ['workingItemTb', workingId],
+    queryFn: async () => (await api.get(`/working-items/${workingId}/trial-balance`)).data.data,
+    enabled: !!workingId,
+    staleTime: 60 * 1000,
+  });
+  const tbLeadIds = useMemo(() => new Set((tb?.lines || []).map((l) => l.lead_sub_id).filter(Boolean) as number[]), [tb]);
 
   // Sibling rows (for previous / next navigation)
   const { data: siblings } = useQuery<any[]>({
@@ -1199,6 +1164,7 @@ export const SubChecklist: React.FC = () => {
   const openItem = (x: any) => {
     if (x.item_kind === 'folder') openFolder(x.sub_id);
     else if (x.item_kind === 'excel') setExcelId(x.sub_id);
+    else if (x.item_kind === 'table') setTableId(x.sub_id);
     else setEditingId(x.sub_id);
   };
   /** Rows an action applies to: the ticked rows when the clicked row is one of them, else that row. */
@@ -1310,8 +1276,8 @@ export const SubChecklist: React.FC = () => {
         ...(!many
           ? [
               {
-                label: x.item_kind === 'folder' ? 'Open folder' : x.item_kind === 'excel' ? 'Open in Excel view' : 'Open',
-                icon: x.item_kind === 'folder' ? FolderOpen : x.item_kind === 'excel' ? FileSpreadsheet : ExternalLink,
+                label: x.item_kind === 'folder' ? 'Open folder' : x.item_kind === 'excel' ? 'Open in Excel view' : x.item_kind === 'table' ? 'Open table' : 'Open',
+                icon: x.item_kind === 'folder' ? FolderOpen : x.item_kind === 'excel' ? FileSpreadsheet : x.item_kind === 'table' ? Table2 : ExternalLink,
                 onSelect: () => openItem(x),
               },
               {
@@ -1395,7 +1361,9 @@ export const SubChecklist: React.FC = () => {
 
   const moveTo = (fromId: number, toId: number) => {
     if (fromId === toId) return;
-    const ids = subItems.map((x) => x.sub_id);
+    // The server needs the whole list, hidden points included (sending only the visible ones was
+    // rejected, so dragging failed in every sub checklist that had a hidden point)
+    const ids = levelItems.map((x) => x.sub_id);
     const from = ids.indexOf(fromId);
     const to = ids.indexOf(toId);
     if (from < 0 || to < 0) return;
@@ -1498,6 +1466,7 @@ export const SubChecklist: React.FC = () => {
     setSearchParams(next, { replace: true });
     if (!target) return;
     if (target.item_kind === 'excel') setExcelId(target.sub_id);
+    else if (target.item_kind === 'table') setTableId(target.sub_id);
     else if (target.item_kind === 'point') setEditingId(target.sub_id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openParam, allItems.length]);
@@ -1748,7 +1717,7 @@ export const SubChecklist: React.FC = () => {
               <td
                 className={`py-3 px-2 break-words ${large ? '' : 'cursor-pointer hover:bg-blue-50/60'}`}
                 title={
-                  large ? undefined : s.item_kind === 'folder' ? 'Open this folder' : s.item_kind === 'excel' ? 'Open in Excel view' : 'Click to open this point'
+                  large ? undefined : s.item_kind === 'folder' ? 'Open this folder' : s.item_kind === 'excel' ? 'Open in Excel view' : s.item_kind === 'table' ? 'Open as a table' : 'Click to open this point'
                 }
                 onClick={large ? undefined : () => openItem(s)}
               >
@@ -1768,6 +1737,21 @@ export const SubChecklist: React.FC = () => {
                         </div>
                       </div>
                     </div>
+                  ) : s.item_kind === 'table' ? (
+                    <div className="flex items-start gap-2">
+                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0">
+                        <Table2 className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <ClampText lines={2} className={`text-slate-900 font-medium leading-snug ${large ? 'text-sm' : ''}`}>
+                          {s.description}
+                        </ClampText>
+                        <div className="text-[10px] font-semibold text-teal-700">
+                          Table · {s.table_info?.pages || 0} {s.table_info?.pages === 1 ? 'page' : 'pages'} · {s.table_info?.entries || 0}{' '}
+                          {s.table_info?.entries === 1 ? 'entry' : 'entries'}
+                        </div>
+                      </div>
+                    </div>
                   ) : s.item_kind === 'excel' ? (
                     <div className="flex items-start gap-2">
                       <span className="mt-0.5 w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
@@ -1779,6 +1763,11 @@ export const SubChecklist: React.FC = () => {
                         </ClampText>
                         <div className="text-[10px] font-semibold text-emerald-700">
                           Excel workbook{s.has_workbook ? ' · saved copy' : s.template ? '' : ' · empty'}
+                          {tbLeadIds.has(s.sub_id) && (
+                            <span className="ml-1.5 inline-flex items-center gap-0.5 px-1 rounded bg-indigo-50 text-indigo-700" title="Opens with a Trial Balance sheet holding the imported figures">
+                              <Scale className="w-2.5 h-2.5" /> Trial balance
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2298,6 +2287,8 @@ export const SubChecklist: React.FC = () => {
           </div>
         )}
 
+        {!currentFolder && tb && tb.lines.length > 0 && <TrialBalancePanel tb={tb} onOpenLead={(id) => setExcelId(id)} />}
+
         <div onContextMenu={listMenu}>
           {subItems.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
@@ -2410,10 +2401,40 @@ export const SubChecklist: React.FC = () => {
               <ExcelView
                 key={sub.sub_id}
                 sub={sub}
+                extraSheet={tb && tbLeadIds.has(sub.sub_id) ? { name: 'Trial Balance', rows: tbSheetRows(tb, sub.sub_id) || [] } : null}
                 clientName={detail.engagement?.client?.client_name}
                 onSwitchToWord={() => convertKind(sub, 'point')}
                 onClose={() => setExcelId(null)}
                 onSaved={() => invalidate()}
+                onToast={(type, message) => setToast({ type, message })}
+              />
+            </Suspense>
+          );
+        })()}
+
+      {/* A questionnaire filled in as a table */}
+      {tableId !== null &&
+        (() => {
+          const sub = allItems.find((x) => x.sub_id === tableId);
+          if (!sub) return null;
+          return (
+            <Suspense
+              fallback={createPortal(
+                <div className="fixed inset-0 z-[80] bg-slate-50 flex items-center justify-center gap-2 text-sm text-slate-500">
+                  <Loader2 className="w-5 h-5 animate-spin text-teal-600" /> Opening table...
+                </div>,
+                document.body
+              )}
+            >
+              <ChecklistTableView
+                key={sub.sub_id}
+                sub={sub}
+                clientName={detail.engagement?.client?.client_name || 'Client'}
+                onClose={() => {
+                  setTableId(null);
+                  invalidate();
+                }}
+                onChanged={() => invalidate()}
                 onToast={(type, message) => setToast({ type, message })}
               />
             </Suspense>
