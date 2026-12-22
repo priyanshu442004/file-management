@@ -53,7 +53,7 @@ export const ChecklistLibraryPanel: React.FC = () => {
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 text-xs space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
             <Library className="w-4 h-4" />
           </div>
           <div>
@@ -69,7 +69,7 @@ export const ChecklistLibraryPanel: React.FC = () => {
             type="button"
             disabled={progress.length > 0}
             onClick={() => inputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50 cursor-pointer"
           >
             {progress.length ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} Upload library zip
           </button>
@@ -77,8 +77,8 @@ export const ChecklistLibraryPanel: React.FC = () => {
       </div>
 
       {progress.map((p) => (
-        <div key={p.name} className="flex items-center gap-2 p-2 rounded-lg bg-indigo-50 border border-indigo-200">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+        <div key={p.name} className="flex items-center gap-2 p-2 rounded-lg bg-blue-50 border border-blue-200">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
           <span className="font-semibold text-slate-700 truncate">{p.name}</span>
           <span className="ml-auto text-slate-500">{p.pct < 100 ? `Uploading ${p.pct}%` : 'Storing files...'}</span>
         </div>
@@ -96,7 +96,7 @@ export const ChecklistLibraryPanel: React.FC = () => {
       ) : (
         <div className="rounded-lg border border-slate-200 overflow-hidden">
           <table className="w-full text-left">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+            <thead className="bg-slate-50 text-[11px] text-slate-500">
               <tr>
                 <th className="px-3 py-2 w-16">Ref</th>
                 <th className="px-3 py-2">Checklist</th>

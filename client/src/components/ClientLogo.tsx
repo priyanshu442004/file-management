@@ -31,7 +31,7 @@ export const ClientLogo: React.FC<{
     );
   }
   return (
-    <span className={`${box} bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-bold shadow shrink-0 ${className}`}>
+    <span className={`${box} bg-blue-50 text-blue-700 flex items-center justify-center font-semibold shrink-0 ${className}`}>
       {(client?.client_name || '?').charAt(0).toUpperCase()}
     </span>
   );

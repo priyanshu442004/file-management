@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { bestMatch, isLeadSchedule, pickLeadSchedule, rowTitle } from '../lib/trial-balance';
+import { ensureEngagementSubItems, recomputeParentStatus } from './sub-checklist.controller';
 
 /**
  * Trial balance import (client feedback, 16 Dec 2026).
@@ -39,6 +40,52 @@ const engagementRows = async (engagementId: number) => {
   }));
 };
 
+const LEAD_ACTION = 'AUTO_LEAD_SCHEDULE';
+
+/**
+ * A checklist row with trial balance lines but no lead schedule gets one: an Excel point named
+ * "Lead Schedule - <checklist>", added at the end so existing point numbers stay the same. The
+ * browser fills it from the trial balance the first time it is opened.
+ * It is created once per import: a team that deletes it does not get it back until the next import.
+ */
+export const ensureLeadSchedule = async (workingId: number, actorId?: number | null): Promise<boolean> => {
+  const first = await prisma.trialBalanceLine.findFirst({ where: { working_id: workingId }, select: { engagement_id: true } });
+  if (!first) return false;
+  const imp = await prisma.trialBalanceImport.findUnique({ where: { engagement_id: first.engagement_id } });
+  if (!imp) return false;
+  const created = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918275000000 + workingId);
+    const wi = await tx.workingItem.findUnique({
+      where: { working_id: workingId },
+      select: {
+        custom_title: true,
+        checklist_item: { select: { procedure: true } },
+        sub_items: { select: { sno: true, parent_sub_id: true, description: true, item_kind: true } },
+      },
+    });
+    if (!wi || wi.sub_items.some((s) => s.item_kind === 'table' || (s.item_kind !== 'folder' && isLeadSchedule(s.description)))) return null;
+    const before = await tx.auditActivityLog.findFirst({
+      where: { action: LEAD_ACTION, entity_type: 'WorkingItem', entity_id: workingId, timestamp: { gte: imp.imported_at } },
+      select: { log_id: true },
+    });
+    if (before) return null;
+    const title = rowTitle(wi.custom_title, wi.checklist_item.procedure).replace(/<[^>]*>/g, '').replace(/[:\s]+$/, '');
+    const sno = Math.max(0, ...wi.sub_items.filter((s) => !s.parent_sub_id).map((s) => s.sno)) + 1;
+    const sub = await tx.subChecklistItem.create({
+      data: { working_id: workingId, sno, description: `Lead Schedule - ${title}`.slice(0, 300), item_kind: 'excel', is_default: false, status: 'Not Started', created_by: actorId ?? imp.imported_by },
+    });
+    const actor = actorId ?? imp.imported_by;
+    if (actor) {
+      await tx.auditActivityLog.create({
+        data: { actor_id: actor, action: LEAD_ACTION, entity_type: 'WorkingItem', entity_id: workingId, details: `Created "${sub.description}" from the trial balance.` },
+      });
+    }
+    return sub;
+  });
+  if (created) await recomputeParentStatus(workingId);
+  return !!created;
+};
+
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
@@ -54,6 +101,8 @@ const str = (v: unknown, max = 500) => {
 export const previewTrialBalance = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const engagementId = parseInt(req.params.id, 10);
+    // Checklists that were never opened get their points first, so their lead schedules are known
+    await ensureEngagementSubItems(engagementId);
     const groups: string[] = Array.isArray(req.body.groups) ? req.body.groups.map((g: unknown) => String(g ?? '')).slice(0, 2000) : [];
     const rows = await engagementRows(engagementId);
     if (!rows.length) {
@@ -97,6 +146,7 @@ export const importTrialBalance = async (req: AuthenticatedRequest, res: Respons
       res.status(413).json({ error: `A trial balance can have up to ${MAX_LINES.toLocaleString('en-IN')} lines.` });
       return;
     }
+    await ensureEngagementSubItems(engagementId);
     const rows = await engagementRows(engagementId);
     const ids = new Set(rows.map((r) => r.working_id));
     const rawMap = req.body.mapping && typeof req.body.mapping === 'object' ? req.body.mapping : {};
@@ -135,6 +185,11 @@ export const importTrialBalance = async (req: AuthenticatedRequest, res: Respons
       { timeout: 60000 }
     );
     const linked = data.filter((d) => d.working_id).length;
+    let leadsCreated = 0;
+    for (const id of new Set(data.map((d) => d.working_id).filter(Boolean) as number[])) {
+      // The figures are already in: a lead schedule that fails here is created when its checklist opens
+      if (await ensureLeadSchedule(id, req.user?.user_id).catch(() => false)) leadsCreated++;
+    }
     if (req.user) {
       await prisma.auditActivityLog.create({
         data: {
@@ -146,7 +201,7 @@ export const importTrialBalance = async (req: AuthenticatedRequest, res: Respons
         },
       });
     }
-    res.json({ success: true, data: { lines: data.length, linked } });
+    res.json({ success: true, data: { lines: data.length, linked, leads_created: leadsCreated } });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -214,6 +269,7 @@ export const deleteTrialBalance = async (req: AuthenticatedRequest, res: Respons
 export const getWorkingItemTrialBalance = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const workingId = parseInt(req.params.id, 10);
+    await ensureLeadSchedule(workingId, req.user?.user_id).catch(() => false);
     const wi = await prisma.workingItem.findUnique({
       where: { working_id: workingId },
       select: { engagement_id: true, sub_items: { select: { sub_id: true, description: true, item_kind: true } } },

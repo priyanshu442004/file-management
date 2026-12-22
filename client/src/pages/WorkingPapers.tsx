@@ -130,11 +130,11 @@ export const WorkingPapers: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Working Papers</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Working Papers</h1>
 
         <div className="flex items-center space-x-2">
-          <span className="text-xs font-medium text-slate-600">Active Engagement:</span>
+          <span className="text-xs font-medium text-slate-600">Engagement</span>
           <select
             value={selectedEngagementId || ''}
             onChange={(e) => setSelectedEngagementId(Number(e.target.value))}
@@ -236,7 +236,7 @@ export const WorkingPapers: React.FC = () => {
           {/* Documents table */}
           <ScrollTable className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
             <table className="w-full text-xs text-left min-w-[860px]">
-              <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+              <thead className="bg-slate-100 text-slate-700 font-semibold text-[11px]">
                 <tr>
                   <th className="py-2.5 px-4">Document</th>
                   <th className="py-2.5 px-3">Attached From</th>
@@ -271,7 +271,7 @@ export const WorkingPapers: React.FC = () => {
                           {iconFor(d.file_name)}
                           <span className="truncate max-w-[280px]">{d.file_name}</span>
                         </button>
-                        {d.file_size ? <div className="text-[10px] text-slate-400 ml-6">{formatBytes(d.file_size)}</div> : null}
+                        {d.file_size ? <div className="text-[11px] text-slate-400 ml-6">{formatBytes(d.file_size)}</div> : null}
                       </td>
                       <td className="py-3 px-3">
                         {d.source === 'Checklist' && d.working_id ? (

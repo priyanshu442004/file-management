@@ -80,7 +80,7 @@ export const ResetPassword: React.FC = () => {
                 You signed in with the default password. Choose your own password to continue; you will use it from now on.
               </p>
               {user && (
-                <p className="text-[11px] text-slate-500 mt-1.5">
+                <p className="text-[12px] text-slate-500 mt-1.5">
                   Signed in as <span className="text-slate-300">{user.email}</span>
                   {user.login_id ? <> ({user.login_id})</> : null}
                 </p>
@@ -126,7 +126,7 @@ export const ResetPassword: React.FC = () => {
                 {RULES.map((r) => {
                   const ok = r.test(value);
                   return (
-                    <li key={r.label} className={`flex items-center gap-1.5 text-[11px] ${ok ? 'text-emerald-400' : 'text-slate-500'}`}>
+                    <li key={r.label} className={`flex items-center gap-1.5 text-[12px] ${ok ? 'text-emerald-400' : 'text-slate-500'}`}>
                       {ok ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />} {r.label}
                     </li>
                   );
@@ -152,7 +152,7 @@ export const ResetPassword: React.FC = () => {
                   placeholder="Re-enter the new password"
                 />
               </div>
-              {confirm.length > 0 && !matches && <p className="mt-1 text-[11px] text-red-400">Passwords do not match.</p>}
+              {confirm.length > 0 && !matches && <p className="mt-1 text-[12px] text-red-400">Passwords do not match.</p>}
             </div>
 
             <button

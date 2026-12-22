@@ -23,7 +23,7 @@ export const CopyLinkButton: React.FC<{ path: string; label?: string; compact?: 
       title={state === 'copied' ? 'Copied!' : `Copy link: ${absoluteUrl(path)}`}
       aria-label={iconOnly ? label : undefined}
       className={`inline-flex items-center justify-center space-x-1 rounded-lg border font-semibold transition cursor-pointer whitespace-nowrap ${
-        iconOnly ? 'p-1.5' : compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
+        iconOnly ? 'p-1.5' : compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-[12px]'
       } ${
         state === 'copied'
           ? 'bg-emerald-50 border-emerald-300 text-emerald-700'

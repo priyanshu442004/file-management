@@ -137,7 +137,7 @@ export const ContextMenu: React.FC<{ menu: MenuState; onClose: () => void; busy?
         className="fixed z-[121] min-w-[220px] max-w-[320px] bg-white rounded-xl border border-slate-200 shadow-2xl py-1.5 text-xs select-none"
       >
         {menu.title && (
-          <div className="px-3 pt-1 pb-1.5 mb-1 border-b border-slate-100 text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate" title={menu.title}>
+          <div className="px-3 pt-1 pb-1.5 mb-1 border-b border-slate-100 text-[11px] font-semibold text-slate-400 truncate" title={menu.title}>
             {menu.title}
           </div>
         )}
@@ -166,12 +166,12 @@ export const ContextMenu: React.FC<{ menu: MenuState; onClose: () => void; busy?
             >
               {it.icon ? <it.icon className="w-3.5 h-3.5 shrink-0" /> : <span className="w-3.5" />}
               <span className="flex-1 font-medium">{it.label}</span>
-              {it.hint && <span className="text-[10px] text-slate-400 truncate max-w-[120px]">{it.hint}</span>}
+              {it.hint && <span className="text-[11px] text-slate-400 truncate max-w-[120px]">{it.hint}</span>}
             </button>
           )
         )}
         {busy && (
-          <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-slate-500">
+          <div className="flex items-center gap-2 px-3 py-1.5 text-[12px] text-slate-500">
             <Loader2 className="w-3 h-3 animate-spin" /> Working...
           </div>
         )}

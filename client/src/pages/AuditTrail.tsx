@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import api from '../services/api';
-import { History, Search, Download, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { Search, Download, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 
 const ACTION_STYLE = (action: string) => {
   if (/DELETE|REMOVE|REJECT/.test(action)) return 'bg-red-50 text-red-700 border-red-200';
@@ -20,6 +20,18 @@ const prettyAction = (a: string) =>
     .join(' ');
 
 const PAGE_SIZE = 50;
+
+const MODULE_NAMES: Record<string, string> = {
+  AuditEngagement: 'Engagements',
+  WorkingItem: 'Checklists',
+  SubChecklistItem: 'Sub checklists',
+  Attachment: 'Attachments',
+  AuditType: 'Audit types',
+  Client: 'Clients',
+  StaffProfile: 'Staff',
+  Workspace: 'Settings',
+};
+const moduleName = (t: string) => MODULE_NAMES[t] || t;
 
 export const AuditTrail: React.FC = () => {
   const [search, setSearch] = useState('');
@@ -82,7 +94,7 @@ export const AuditTrail: React.FC = () => {
           l.actor?.name,
           l.actor?.role,
           prettyAction(l.action),
-          l.entity_type,
+          moduleName(l.entity_type),
           l.entity_id,
           l.details,
         ]),
@@ -111,16 +123,13 @@ export const AuditTrail: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-          <History className="w-6 h-6 text-blue-700" />
-          Audit Trail
-        </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Audit Trail</h1>
         <button
           type="button"
           onClick={exportCsv}
           disabled={exporting || total === 0}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
         >
           <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : 'Export CSV'}
         </button>
@@ -139,18 +148,18 @@ export const AuditTrail: React.FC = () => {
           />
         </div>
         <div>
-          <label className="block text-[10px] font-semibold text-slate-500 uppercase mb-1">Module</label>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Module</label>
           <select value={entityType} onChange={(e) => setEntityType(e.target.value)} className={selectCls}>
             <option value="ALL">All modules</option>
             {(data?.entity_types || []).map((t: string) => (
               <option key={t} value={t}>
-                {t}
+                {moduleName(t)}
               </option>
             ))}
           </select>
         </div>
         <div>
-          <label className="block text-[10px] font-semibold text-slate-500 uppercase mb-1">User</label>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">User</label>
           <select value={actorId} onChange={(e) => setActorId(e.target.value)} className={selectCls}>
             <option value="ALL">All users</option>
             {(data?.actors || []).map((a: any) => (
@@ -161,11 +170,11 @@ export const AuditTrail: React.FC = () => {
           </select>
         </div>
         <div>
-          <label className="block text-[10px] font-semibold text-slate-500 uppercase mb-1">From</label>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">From</label>
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={selectCls} />
         </div>
         <div>
-          <label className="block text-[10px] font-semibold text-slate-500 uppercase mb-1">To</label>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">To</label>
           <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={selectCls} />
         </div>
         <button
@@ -184,7 +193,7 @@ export const AuditTrail: React.FC = () => {
       {/* Log table */}
       <ScrollTable className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
         <table className="w-full text-xs text-left min-w-[900px]">
-          <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+          <thead className="bg-slate-100 text-slate-700 font-semibold text-[11px]">
             <tr>
               <th className="py-2.5 px-4 w-44">Date & Time</th>
               <th className="py-2.5 px-3 w-48">User</th>
@@ -214,15 +223,15 @@ export const AuditTrail: React.FC = () => {
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="font-semibold text-slate-900">{l.actor?.name || `User #${l.actor_id}`}</div>
-                    <div className="text-[10px] text-slate-400">{l.actor?.role}</div>
+                    <div className="text-[11px] text-slate-400">{l.actor?.role}</div>
                   </td>
                   <td className="py-2.5 px-3">
-                    <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-bold ${ACTION_STYLE(l.action)}`}>
+                    <span className={`inline-block px-2 py-0.5 rounded border text-[11px] font-bold ${ACTION_STYLE(l.action)}`}>
                       {prettyAction(l.action)}
                     </span>
                   </td>
                   <td className="py-2.5 px-3 text-slate-600">
-                    {l.entity_type}
+                    {moduleName(l.entity_type)}
                     {l.entity_id ? <span className="text-slate-400"> #{l.entity_id}</span> : null}
                   </td>
                   <td className="py-2.5 px-3 text-slate-700 leading-relaxed">{l.details || '—'}</td>

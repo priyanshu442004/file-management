@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { MANAGEMENT_ROLES, REVIEWER_ROLES, REVIEWED_STATUS, hasRole, canEditPredefined, canRemove, compareWorkingItems } from '@shared/types';
+import { ColResizer, useStoredSizes } from '../components/ColumnResize';
 import { ContextMenu, ConfirmDialog, MenuState, MenuItem, clipboard, useClipboard } from '../components/ContextMenu';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { ClampText } from '../components/ClampText';
@@ -56,6 +57,19 @@ const categoryOf = (wi: any) => wi.display_category || wi.checklist_item?.phase_
 const refOf = (wi: any) => wi.custom_ref || wi.checklist_item?.item_ref || '';
 const titleOf = (wi: any) => wi.custom_title || procedureTitle(wi.checklist_item?.procedure || '');
 
+/** Columns of the checklist table; the procedure takes the space that is left. */
+const shortDate = (d: string | Date) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+const LIST_COLS: { key: string; label: string; width: number }[] = [
+  { key: 'ref', label: 'Ref', width: 72 },
+  { key: 'title', label: 'Audit procedure', width: 0 },
+  { key: 'standard', label: 'Standard', width: 110 },
+  { key: 'status', label: 'Status', width: 130 },
+  { key: 'performer', label: 'Performed by', width: 145 },
+  { key: 'reviewer', label: 'Reviewed by', width: 145 },
+  { key: 'queries', label: 'Queries', width: 110 },
+];
+
 /** Header checkbox that shows a partial selection as indeterminate. */
 const SelectAllBox: React.FC<{ checked: boolean; partial: boolean; onChange: () => void; label: string }> = ({ checked, partial, onChange, label }) => {
   const ref = React.useRef<HTMLInputElement>(null);
@@ -70,20 +84,20 @@ const SelectAllBox: React.FC<{ checked: boolean; partial: boolean; onChange: () 
 const QuerySheetSummary: React.FC<{ subItems: any[] }> = ({ subItems }) => {
   const queries = (subItems || []).filter((s) => s.query_comment && s.query_comment.trim());
   if (queries.length === 0) {
-    return <span className="text-[11px] text-slate-400 italic">No queries</span>;
+    return <span className="text-[12px] text-slate-400">No queries</span>;
   }
   const latest = [...queries].sort((a, b) => new Date(b.query_at || 0).getTime() - new Date(a.query_at || 0).getTime())[0];
   const text = (v: string) => (new DOMParser().parseFromString(v || '', 'text/html').body.textContent || '').trim();
   return (
     <div className="space-y-1" title={queries.map((q) => `#${q.sno}: ${text(q.query_comment)}`).join('\n')}>
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold">
         <MessageSquareText className="w-3 h-3" />
         {queries.length} {queries.length === 1 ? 'Query' : 'Queries'}
       </span>
-      <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
+      <p className="text-[12px] text-slate-600 line-clamp-2 leading-snug">
         <span className="font-semibold text-slate-700">#{latest.sno}:</span> {text(latest.query_comment)}
       </p>
-      {latest.query_user?.name && <p className="text-[10px] text-slate-400">— {latest.query_user.name}</p>}
+      {latest.query_user?.name && <p className="text-[11px] text-slate-400">— {latest.query_user.name}</p>}
     </div>
   );
 };
@@ -164,6 +178,7 @@ export const EngagementChecklist: React.FC = () => {
   const canArrange = canEditPredefined(user?.role);
   const canDelete = canRemove(user?.role);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [colWidths, setColW] = useStoredSizes('auditflow_cols_checklists');
   const [searchTerm, setSearchTerm] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -728,7 +743,28 @@ export const EngagementChecklist: React.FC = () => {
     );
   }
 
-  const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
+  const colW = (key: string): number | undefined => colWidths[key] || LIST_COLS.find((c) => c.key === key)?.width || undefined;
+  const listMin = 130 + LIST_COLS.reduce((n, c) => n + (colW(c.key) || 260), 0);
+  const anyOpen = filtered.some((c) => isOpen(c.name));
+  const moreItems: MenuItem[] = [
+    ...(canArrange
+      ? ([
+          { label: 'New heading', icon: Heading, onSelect: () => setHeadingDialog({ mode: 'add', name: '', to: '' }) },
+          {
+            label: 'Import checklists from Excel',
+            icon: ListPlus,
+            onSelect: () => {
+              importHeading.current = '';
+              importRef.current?.click();
+            },
+          },
+        ] as MenuItem[])
+      : []),
+    { label: 'Export to Excel', icon: FileDown, onSelect: exportList },
+    ...(canArrange && tbSummary ? ([{ divider: true }, { label: 'Remove trial balance', icon: Trash2, danger: true, onSelect: () => setConfirmRemoveTb(true) }] as MenuItem[]) : []),
+  ];
+
+  const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer';
 
   return (
     <div className="space-y-5">
@@ -747,36 +783,38 @@ export const EngagementChecklist: React.FC = () => {
         )}
 
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <Link to="/engagements" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-700">
+          <Link to="/engagements" className="inline-flex items-center gap-1 text-[12px] font-semibold text-slate-500 hover:text-blue-700">
             <ArrowLeft className="w-3.5 h-3.5" /> Audit Engagements
           </Link>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
+          <h1 className="text-[22px] font-semibold tracking-tight text-slate-900 flex items-center gap-2">
             {engagement?.client ? <ClientLogo client={engagement.client} size="md" /> : <FileSpreadsheet className="w-6 h-6 text-blue-700 shrink-0" />}
             <span className="truncate">{engagement?.client?.client_name || 'Audit Checklist'}</span>
           </h1>
           {engagement && (
             <p className="text-xs text-slate-600">
-              <strong>{engagement.audit_type?.audit_name} Checklist</strong>
+              {engagement.audit_type?.audit_name}
               {engagement.period_from || engagement.period_to
-                ? ` • Period ${engagement.period_from ? new Date(engagement.period_from).toLocaleDateString('en-IN') : '…'} – ${
-                    engagement.period_to ? new Date(engagement.period_to).toLocaleDateString('en-IN') : '…'
+                ? ` · Period ${engagement.period_from ? shortDate(engagement.period_from) : '…'} – ${
+                    engagement.period_to ? shortDate(engagement.period_to) : '…'
                   }`
                 : ''}{' '}
-              • Work window {new Date(engagement.start_date).toLocaleDateString('en-IN')} → {new Date(engagement.end_date).toLocaleDateString('en-IN')}
+              · Work window {shortDate(engagement.start_date)} – {shortDate(engagement.end_date)}
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold">
-            <MessageSquareText className="w-3.5 h-3.5" /> {totalQueries} open queries
-          </span>
+          {totalQueries > 0 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-medium">
+              <MessageSquareText className="w-3.5 h-3.5" /> {totalQueries} open {totalQueries === 1 ? 'query' : 'queries'}
+            </span>
+          )}
           {/limited review/i.test(engagement?.audit_type?.audit_name || '') && (
             <a
               href="/Book1.xlsx"
               download="Limited_Review_Audit_Checklist_Book1.xlsx"
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition"
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-700 hover:bg-slate-50 border border-slate-300 transition"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Book1.xlsx</span>
@@ -786,84 +824,58 @@ export const EngagementChecklist: React.FC = () => {
       </div>
 
       {/* Toolbar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-        <div className="relative w-full xl:w-80">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search checklist, ref (e.g. 4.1), standard..."
+            placeholder="Search by name, ref or standard"
             className="w-full pl-9 pr-4 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canArrange && (
-            <>
-              <button type="button" onClick={() => setNewDialog({ heading: headingNames[0] || '', names: '' })} className={`${btn} border-blue-600 bg-blue-600 text-white hover:bg-blue-700`}>
-                <Plus className="w-3.5 h-3.5" /> New checklist
-              </button>
-              <button type="button" onClick={() => setHeadingDialog({ mode: 'add', name: '', to: '' })} className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
-                <Heading className="w-3.5 h-3.5" /> New heading
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  importHeading.current = '';
-                  importRef.current?.click();
-                }}
-                title="Excel / CSV with the checklist names in the first column"
-                className={`${btn} border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`}
-              >
-                <ListPlus className="w-3.5 h-3.5" /> Import from Excel
-              </button>
-            </>
+          {tbSummary && (
+            <span
+              className="text-xs text-slate-500"
+              title={`${tbSummary.file_name}, imported ${new Date(tbSummary.imported_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}${tbSummary.imported_by_name ? ` by ${tbSummary.imported_by_name}` : ''}`}
+            >
+              Trial balance: {tbSummary.lines} lines{tbSummary.unlinked ? `, ${tbSummary.unlinked} not linked` : ''}
+            </span>
           )}
-          <button type="button" onClick={exportList} className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}>
-            <FileDown className="w-3.5 h-3.5" /> Export
+          {canArrange && hiddenRowCount > 0 && (
+            <label className="inline-flex items-center gap-1.5 px-2 text-xs text-slate-600 cursor-pointer select-none">
+              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="accent-blue-600" /> Show hidden ({hiddenRowCount})
+            </label>
+          )}
+          <button type="button" onClick={() => setExpanded(anyOpen ? new Set() : new Set(filtered.map((c) => c.name)))} className={`${btn} border-transparent text-slate-600 hover:bg-slate-100`}>
+            {anyOpen ? 'Collapse all' : 'Expand all'}
           </button>
           <button
             type="button"
             onClick={() => setShowTbImport(true)}
-            title="Excel / CSV trial balance: each group is linked to its checklist and shown on the lead schedule"
-            className={`${btn} border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100`}
+            className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
           >
-            <Scale className="w-3.5 h-3.5" /> {tbSummary ? 'Replace Trial Balance' : 'Import Trial Balance'}
+            <Scale className="w-4 h-4" /> {tbSummary ? 'Replace trial balance' : 'Import trial balance'}
           </button>
-          {tbSummary && (
-            <span
-              className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-lg bg-indigo-50/60 border border-indigo-100 text-[11px] text-indigo-800"
-              title={`Imported ${new Date(tbSummary.imported_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}${tbSummary.imported_by_name ? ` by ${tbSummary.imported_by_name}` : ''}`}
-            >
-              <span className="font-semibold truncate max-w-[180px]">{tbSummary.file_name}</span>
-              <span className="text-indigo-500">
-                · {tbSummary.lines} lines{tbSummary.unlinked ? ` · ${tbSummary.unlinked} not linked` : ''}
-              </span>
-              {canArrange && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmRemoveTb(true)}
-                  aria-label="Remove the trial balance"
-                  title="Remove the trial balance"
-                  className="p-0.5 rounded text-indigo-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </span>
+          <button
+            type="button"
+            aria-label="More actions"
+            title="More actions"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: box.left, y: box.bottom + 4, title: 'Checklists', items: moreItems });
+            }}
+            className={`${btn} border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}
+          >
+            More <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+          {canArrange && (
+            <button type="button" onClick={() => setNewDialog({ heading: headingNames[0] || '', names: '' })} className={`${btn} border-blue-600 bg-blue-600 text-white hover:bg-blue-700`}>
+              <Plus className="w-4 h-4" /> New checklist
+            </button>
           )}
-          {canArrange && hiddenRowCount > 0 && (
-            <label className="inline-flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-600 cursor-pointer select-none">
-              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="accent-blue-600" /> Show hidden ({hiddenRowCount})
-            </label>
-          )}
-          <span className="w-px h-5 bg-slate-200" />
-          <button type="button" onClick={() => setExpanded(new Set(filtered.map((c) => c.name)))} className={`${btn} border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100`}>
-            Expand all
-          </button>
-          <button type="button" onClick={() => setExpanded(new Set())} className={`${btn} border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100`}>
-            Collapse all
-          </button>
         </div>
         <input
           ref={importRef}
@@ -879,8 +891,8 @@ export const EngagementChecklist: React.FC = () => {
       </div>
 
       {/* Actions for the ticked checklists */}
-      <div className="sticky -top-6 lg:-top-8 z-30 flex flex-wrap items-center gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm text-xs">
-        {selected.size > 0 ? (
+      {selected.size > 0 && (
+      <div className="sticky -top-5 lg:-top-6 z-30 flex flex-wrap items-center gap-2 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm text-xs">
           <>
             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold">{selected.size}</span>
             <span className="font-semibold text-slate-800 mr-1">selected</span>
@@ -950,16 +962,12 @@ export const EngagementChecklist: React.FC = () => {
               <Trash2 className="w-3.5 h-3.5" /> Delete
             </button>
             {(busy || bulkMutation.isPending || pasteMutation.isPending) && <Loader2 className="w-4 h-4 animate-spin text-blue-700" />}
-            <button type="button" onClick={() => setSelected(new Set())} className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer">
+            <button type="button" onClick={() => setSelected(new Set())} className="ml-auto inline-flex items-center gap-1 text-[12px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer">
               <X className="w-3 h-3" /> Clear
             </button>
           </>
-        ) : (
-          <span className="text-slate-500">
-            Tick checklists for actions (Completed, Reviewed, edit, cut, copy, paste, move, hide, delete) · click a row to open it · drag the grip handle to reorder · right-click for more
-          </span>
-        )}
       </div>
+      )}
 
       {/* Headings */}
       <div className="space-y-3">
@@ -982,11 +990,11 @@ export const EngagementChecklist: React.FC = () => {
                   data-heading={cat.name}
                   onClick={() => toggle(cat.name)}
                   onContextMenu={(e) => headingMenu(e, cat)}
-                  className={`flex items-center justify-between gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40 ${
+                  className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 cursor-pointer hover:bg-slate-50/80 select-none bg-slate-50/40 ${
                     drop?.kind === 'heading' && drop.name === cat.name && !(drag?.kind === 'heading' && drag.name === cat.name) ? dropLine(drop.pos) : ''
                   } ${drag?.kind === 'heading' && drag.name === cat.name ? 'opacity-40' : ''}`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto">
                     {canArrange && (
                       <button
                         type="button"
@@ -1010,27 +1018,27 @@ export const EngagementChecklist: React.FC = () => {
                     <span onClick={(e) => e.stopPropagation()} className="flex items-center">
                       <SelectAllBox checked={all} partial={some && !all} onChange={() => setMany(ids, !all)} label={`Select all checklists in ${cat.name}`} />
                     </span>
-                    <div className={`flex items-center justify-center w-7 h-7 rounded-lg shrink-0 ${open ? 'bg-blue-600 text-white' : 'bg-slate-200/70 text-slate-600'}`}>
+                    <div className={`flex items-center justify-center w-7 h-7 rounded-lg shrink-0 text-slate-600`}>
                       {open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0">
-                      <h2 className="text-sm font-bold text-slate-900 truncate" title={cat.name}>
+                      <h2 className="text-[15px] font-semibold text-slate-900 sm:truncate" title={cat.name}>
                         {cat.name}
-                        {cat.hidden && <span className="ml-2 text-[10px] font-semibold text-slate-500">(hidden)</span>}
+                        {cat.hidden && <span className="ml-2 text-[11px] font-semibold text-slate-500">(hidden)</span>}
                       </h2>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[12px] text-slate-500">
                         {cat.items.length} {cat.items.length === 1 ? 'checklist' : 'checklists'}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto" onClick={(e) => e.stopPropagation()}>
                     {section && section.doc_count > 0 && (
                       <button
                         type="button"
                         onClick={() => setDocsFor({ id: section.checklist_item_id, name: cat.name })}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-medium cursor-pointer"
                       >
-                        <BookOpenCheck className="w-3.5 h-3.5" /> Guided Audit Procedures ({section.doc_count})
+                        <BookOpenCheck className="w-3.5 h-3.5" /> Guided procedures ({section.doc_count})
                       </button>
                     )}
                     {canArrange && (
@@ -1061,21 +1069,20 @@ export const EngagementChecklist: React.FC = () => {
                     </div>
                   ) : (
                     <ScrollTable className="border-t border-slate-200">
-                      <table className="w-full text-xs text-left border-collapse min-w-[1180px]">
+                      <table className="w-full text-xs text-left border-collapse table-fixed" style={{ minWidth: listMin }}>
                         <thead className="bg-slate-100">
-                          <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
+                          <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold text-[11px] whitespace-nowrap">
                             {canArrange && <th className="py-2.5 pl-2 w-7" aria-label="Drag to reorder" />}
                             <th className={`py-2.5 ${canArrange ? 'pl-1' : 'pl-4'} pr-1 w-10`}>
                               <SelectAllBox checked={all} partial={some && !all} onChange={() => setMany(ids, !all)} label={`Select all checklists in ${cat.name}`} />
                             </th>
-                            <th className="py-2.5 px-3 w-24 text-center">Item Ref</th>
-                            <th className="py-2.5 px-4 min-w-[320px]">Specific Audit Procedure</th>
-                            <th className="py-2.5 px-3 w-32">Standard</th>
-                            <th className="py-2.5 px-3 w-36">Status</th>
-                            <th className="py-2.5 px-3 w-44">Performed By</th>
-                            <th className="py-2.5 px-3 w-44">Reviewed By</th>
-                            <th className="py-2.5 px-3 min-w-[220px]">Query Sheet</th>
-                            <th className="py-2.5 px-3 w-28 text-center">Copy Link</th>
+                            {LIST_COLS.map((c) => (
+                              <th key={c.key} style={{ width: colW(c.key) }} className="relative py-2.5 px-3">
+                                {c.label}
+                                <ColResizer label={c.label} width={colW(c.key) || 420} onResize={(px) => setColW(c.key, px)} />
+                              </th>
+                            ))}
+                            <th className="py-2.5 px-2 w-14" aria-label="Copy link" />
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1132,21 +1139,21 @@ export const EngagementChecklist: React.FC = () => {
                                     className="w-4 h-4 mt-0.5 accent-blue-600 cursor-pointer"
                                   />
                                 </td>
-                                <td className="py-3 px-3 text-center align-top">
-                                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-800 whitespace-nowrap">{refOf(wi)}</span>
+                                <td className="py-3 px-3 align-top">
+                                  <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">{refOf(wi)}</span>
                                 </td>
-                                <td className="py-3 px-4 align-top">
+                                <td className="py-3 px-3 align-top">
                                   <ClampText lines={3} className="text-slate-900 leading-relaxed font-medium">
                                     {titleOf(wi)}
                                   </ClampText>
-                                  <span className="inline-flex items-center gap-1 mt-1.5 text-[10px] font-semibold text-blue-700">
+                                  <span className="inline-flex items-center gap-1 mt-1.5 text-[11px] font-semibold text-blue-700">
                                     {single && tops[0].item_kind === 'table' ? (
                                       <>
-                                        <Table2 className="w-3 h-3 text-teal-700" /> <span className="text-teal-700">Table — opens as a table</span>
+                                        <Table2 className="w-3 h-3 text-teal-700" /> <span className="text-teal-700">Table</span>
                                       </>
                                     ) : single ? (
                                       <>
-                                        <FileSpreadsheet className="w-3 h-3 text-emerald-700" /> <span className="text-emerald-700">Excel workbook — opens in Excel view</span>
+                                        <FileSpreadsheet className="w-3 h-3 text-emerald-700" /> <span className="text-emerald-700">Excel workbook</span>
                                       </>
                                     ) : (
                                       <>
@@ -1162,7 +1169,7 @@ export const EngagementChecklist: React.FC = () => {
                                   </span>
                                   {tbByRow.get(wi.working_id) && (
                                     <span
-                                      className="ml-0 mt-1 flex w-fit items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold"
+                                      className="ml-0 mt-1 flex w-fit items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-semibold"
                                       title={`${tbByRow.get(wi.working_id).lines} trial balance lines · ${tbSummary.prev_label}: ${formatAmount(tbByRow.get(wi.working_id).prev)}`}
                                     >
                                       <Scale className="w-3 h-3" /> TB {tbSummary.cur_label}: {formatAmount(tbByRow.get(wi.working_id).cur)}
@@ -1171,7 +1178,7 @@ export const EngagementChecklist: React.FC = () => {
                                 </td>
                                 <td className="py-3 px-3 align-top">
                                   {wi.checklist_item.accounting_reference ? (
-                                    <span className="inline-block px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-semibold">
+                                    <span className="text-[12px] text-slate-600">
                                       {wi.checklist_item.accounting_reference}
                                     </span>
                                   ) : (
@@ -1179,7 +1186,7 @@ export const EngagementChecklist: React.FC = () => {
                                   )}
                                 </td>
                                 <td className="py-3 px-3 align-top">
-                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-semibold whitespace-nowrap ${st.pill}`}>
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap ${st.pill}`}>
                                     <span className={`w-2 h-2 rounded-full ${st.dot}`} />
                                     {statusLabel(wi.status || 'Not Started')}
                                   </span>
@@ -1196,7 +1203,7 @@ export const EngagementChecklist: React.FC = () => {
                                       </option>
                                       {users?.map((u) => (
                                         <option key={u.user_id} value={u.user_id}>
-                                          {u.name} ({u.role})
+                                          {u.name}{u.user_id === wi.performed_by ? '' : ` (${u.role})`}
                                         </option>
                                       ))}
                                     </select>
@@ -1214,7 +1221,7 @@ export const EngagementChecklist: React.FC = () => {
                                       <option value="">Unassigned</option>
                                       {users?.map((u) => (
                                         <option key={u.user_id} value={u.user_id}>
-                                          {u.name} ({u.role})
+                                          {u.name}{u.user_id === wi.reviewed_by ? '' : ` (${u.role})`}
                                         </option>
                                       ))}
                                     </select>
@@ -1226,7 +1233,7 @@ export const EngagementChecklist: React.FC = () => {
                                   <QuerySheetSummary subItems={wi.sub_items} />
                                 </td>
                                 <td className="py-3 px-3 align-top text-center" onClick={(e) => e.stopPropagation()}>
-                                  <CopyLinkButton path={path} />
+                                  <CopyLinkButton path={path} iconOnly />
                                 </td>
                               </tr>
                             );
@@ -1297,7 +1304,7 @@ export const EngagementChecklist: React.FC = () => {
               placeholder="e.g. Revenue from Operations (one name per line to create several)"
               className={inputCls}
             />
-            <p className="text-[10px] text-slate-500">Each line becomes a checklist with its own sub checklist. The table headings stay the same.</p>
+            <p className="text-[11px] text-slate-500">Each line becomes a checklist with its own sub checklist. The table headings stay the same.</p>
           </div>
         </FormDialog>
       )}
@@ -1388,7 +1395,7 @@ export const EngagementChecklist: React.FC = () => {
           <div className="space-y-1">
             <label className="block font-semibold text-slate-700">Heading name</label>
             <input autoFocus value={headingDialog.to} maxLength={160} onChange={(e) => setHeadingDialog({ ...headingDialog, to: e.target.value })} className={inputCls} />
-            {headingDialog.mode === 'rename' && <p className="text-[10px] text-slate-500">Every checklist under this heading moves with it. Applies to this engagement only.</p>}
+            {headingDialog.mode === 'rename' && <p className="text-[11px] text-slate-500">Every checklist under this heading moves with it. Applies to this engagement only.</p>}
           </div>
         </FormDialog>
       )}

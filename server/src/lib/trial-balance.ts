@@ -94,11 +94,11 @@ export const withoutRef = (name: string) =>
     .replace(/^\s*[A-Z]{1,2}\s?\d+(\.\d+)*[a-z]?\s*[-–:.]?\s*/, '')
     .trim();
 
-/** A lead schedule: "Lead Schedule ...", "LS- ...", "LS - ...". */
-export const isLeadSchedule = (name: string) => /^(lead\s*schedules?|ls)\b/i.test(withoutRef(name));
+/** A lead schedule: "Lead Schedule ...", "Lead Sheet ...", "LS- ...", "LS - ...". */
+export const isLeadSchedule = (name: string) => /^(lead\s*(?:schedules?|sheets?)|ls)\b/i.test(withoutRef(name));
 
 /** What a lead schedule covers: "LS- Trade Rec" -> "Trade Rec". */
-export const leadTopic = (name: string) => withoutRef(name).replace(/^(lead\s*schedules?|ls)\b\s*[-–:]?\s*/i, '');
+export const leadTopic = (name: string) => withoutRef(name).replace(/^(lead\s*(?:schedules?|sheets?)|ls)\b\s*[-–:]?\s*/i, '');
 
 /** Title of a checklist row for matching: its own title, else the first line of the procedure. */
 export const rowTitle = (customTitle: string | null | undefined, procedure: string) =>

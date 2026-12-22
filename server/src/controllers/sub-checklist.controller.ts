@@ -19,7 +19,8 @@ import { head as blobHead, get as blobGet } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 import { SPACES_ENABLED, presignUpload, headObject, getObject, storeDelete } from '../lib/storage';
-import { ensureChecklistTables, resolveTableCell } from './checklist-tables.controller';
+import { ensureChecklistTables, isRetiredTable, resolveTableCell } from './checklist-tables.controller';
+import { ensureLeadSchedule } from './trial-balance.controller';
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
 
@@ -304,6 +305,7 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
 
     await ensureSubItems(workingId);
     await ensureChecklistTables(workingId).catch(() => undefined);
+    await ensureLeadSchedule(workingId, req.user?.user_id).catch(() => false);
 
     const item = await prisma.workingItem.findUnique({
       where: { working_id: workingId },
@@ -342,9 +344,9 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
     if (tableIds.length) {
       const tables = await prisma.checklistTable.findMany({
         where: { sub_id: { in: tableIds } },
-        select: { sub_id: true, columns: true, _count: { select: { rows: true } } },
+        select: { sub_id: true, name: true, columns: true, _count: { select: { rows: true } } },
       });
-      tables.forEach((t) => {
+      tables.filter((t) => !isRetiredTable(t.name)).forEach((t) => {
         const cur = tableInfo.get(t.sub_id) || { pages: 0, entries: 0 };
         if ((t.columns as any[]).length) cur.pages += 1;
         cur.entries += t._count.rows;

@@ -37,7 +37,7 @@ export const ClampText: React.FC<{ lines?: number; className?: string; children:
             e.stopPropagation();
             setOpen((o) => !o);
           }}
-          className="mt-0.5 text-[10px] font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
+          className="mt-0.5 text-[11px] font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
         >
           {open ? 'View less' : 'View more'}
         </button>

@@ -47,7 +47,7 @@ const designationStyle = (d: string) => {
     case 'Quality Partner':
       return 'bg-teal-50 text-teal-800 border-teal-200';
     case 'Manager':
-      return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+      return 'bg-blue-50 text-blue-800 border-blue-200';
     case 'Senior':
       return 'bg-amber-50 text-amber-800 border-amber-200';
     case 'Article Trainee':
@@ -555,7 +555,7 @@ export const StaffOnboardingManager: React.FC = () => {
                   <UserPlus className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
                   <span>
                     <span className="block font-semibold text-slate-900">Onboard new staff</span>
-                    <span className="block text-[11px] text-slate-500">Full profile: personal, KYC, bank and documents</span>
+                    <span className="block text-[12px] text-slate-500">Full profile: personal, KYC, bank and documents</span>
                   </span>
                 </button>
                 {visibleRolesForCaller.length > 0 && (
@@ -571,7 +571,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <KeyRound className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                     <span>
                       <span className="block font-semibold text-slate-900">Create login account</span>
-                      <span className="block text-[11px] text-slate-500">Name, email, password and designation only</span>
+                      <span className="block text-[12px] text-slate-500">Name, email, password and designation only</span>
                     </span>
                   </button>
                 )}
@@ -582,7 +582,7 @@ export const StaffOnboardingManager: React.FC = () => {
       </div>
 
       {callerRole !== 'Super Admin' && (
-        <p className="text-[11px] text-slate-500 -mt-2">
+        <p className="text-[12px] text-slate-500 -mt-2">
           Showing staff at your level and below: {listableRoles.join(', ')}.
         </p>
       )}
@@ -604,7 +604,7 @@ export const StaffOnboardingManager: React.FC = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <ScrollTable>
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider text-[10px] whitespace-nowrap">
+            <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] whitespace-nowrap">
               <tr>
                 <th className="px-4 py-3 w-10 text-center">#</th>
                 <th className="px-4 py-3">Staff Member</th>
@@ -648,7 +648,7 @@ export const StaffOnboardingManager: React.FC = () => {
                           {row.photo ? (
                             <img src={row.photo} alt={row.name} className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0" />
                           ) : (
-                            <div className="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-[11px] shrink-0">
+                            <div className="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-[12px] shrink-0">
                               {initialsOf(row.name)}
                             </div>
                           )}
@@ -657,7 +657,7 @@ export const StaffOnboardingManager: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-[11px] whitespace-nowrap">
+                      <td className="px-4 py-3 text-[12px] whitespace-nowrap">
                         {row.email ? (
                           <a href={`mailto:${row.email}`} className="text-blue-700 hover:underline">
                             {row.email}
@@ -667,13 +667,13 @@ export const StaffOnboardingManager: React.FC = () => {
                         )}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold ${designationStyle(row.designation)}`}>
+                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-bold ${designationStyle(row.designation)}`}>
                           {row.designation || '—'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-slate-700 whitespace-nowrap">{row.code || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-[12px] text-slate-700 whitespace-nowrap">{row.code || '—'}</td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${row.status.cls}`}>
+                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${row.status.cls}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${row.status.dot}`} />
                           {row.status.label}
                         </span>
@@ -684,7 +684,7 @@ export const StaffOnboardingManager: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12px] font-semibold cursor-pointer"
                             >
                               <Edit3 className="w-3 h-3" /> Profile
                             </button>
@@ -693,7 +693,7 @@ export const StaffOnboardingManager: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openApprovalModal(p)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-semibold cursor-pointer"
                             >
                               <ShieldCheck className="w-3 h-3" /> {p.approval_status === 'Approved' ? 'Remarks / Docs' : 'Approve / Review'}
                             </button>
@@ -704,7 +704,7 @@ export const StaffOnboardingManager: React.FC = () => {
                                 type="button"
                                 disabled={activeMutation.isPending}
                                 onClick={() => activeMutation.mutate({ id: u.user_id, is_active: true, name: row.name })}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                               >
                                 <RotateCcw className="w-3 h-3" /> Reinstate
                               </button>
@@ -716,14 +716,14 @@ export const StaffOnboardingManager: React.FC = () => {
                                     activeMutation.mutate({ id: u.user_id, is_active: false, name: row.name });
                                     setConfirmTerminateId(null);
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[12px] font-semibold cursor-pointer"
                                 >
                                   Confirm
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmTerminateId(null)}
-                                  className="px-2 py-1 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                                  className="px-2 py-1 text-[12px] text-slate-500 hover:text-slate-800 cursor-pointer"
                                 >
                                   Cancel
                                 </button>
@@ -732,12 +732,12 @@ export const StaffOnboardingManager: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setConfirmTerminateId(u.user_id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-[11px] font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-[12px] font-semibold cursor-pointer"
                               >
                                 <UserX className="w-3 h-3" /> Terminate
                               </button>
                             ))}
-                          {!p && !canManageUser && <span className="text-[11px] text-slate-400 italic">—</span>}
+                          {!p && !canManageUser && <span className="text-[12px] text-slate-400 italic">—</span>}
                         </div>
                       </td>
                     </tr>
@@ -760,7 +760,7 @@ export const StaffOnboardingManager: React.FC = () => {
             }}
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden text-xs"
           >
-            <div className="bg-gradient-to-r from-blue-900 to-slate-900 text-white px-5 py-4 flex items-center justify-between">
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
               <h3 className="text-sm font-bold flex items-center gap-2">
                 <KeyRound className="w-4 h-4" /> Create Login Account
               </h3>
@@ -813,7 +813,7 @@ export const StaffOnboardingManager: React.FC = () => {
       {showFormModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="bg-gradient-to-r from-blue-900 to-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-bold">
                   {editingStaff
@@ -832,7 +832,7 @@ export const StaffOnboardingManager: React.FC = () => {
             <form onSubmit={handleFormSubmit} className="p-6 overflow-y-auto space-y-6 text-xs">
               {/* 1. Personal Details & Profile Pic */}
               <div className="space-y-3">
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1">
+                <h4 className="font-bold text-slate-800 text-[12px] border-b border-slate-200 pb-1">
                   1. Personal Details & Profile Picture
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -862,7 +862,7 @@ export const StaffOnboardingManager: React.FC = () => {
                       type="file"
                       accept="image/*"
                       onChange={(e) => setProfilePicFile(e.target.files?.[0] || null)}
-                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                      className="w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                     />
                   </div>
                   <div>
@@ -906,7 +906,7 @@ export const StaffOnboardingManager: React.FC = () => {
 
               {/* 2. KYC & Qualification */}
               <div className="space-y-3">
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1">
+                <h4 className="font-bold text-slate-800 text-[12px] border-b border-slate-200 pb-1">
                   2. KYC Documents & Qualification
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -926,7 +926,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <input
                       type="file"
                       onChange={(e) => setAadharDocFile(e.target.files?.[0] || null)}
-                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                      className="w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                     />
                   </div>
                   <div>
@@ -937,7 +937,7 @@ export const StaffOnboardingManager: React.FC = () => {
                       value={panNumber}
                       onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
                       placeholder="ABCDE1234F"
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono uppercase"
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
                     />
                   </div>
                   <div>
@@ -945,7 +945,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <input
                       type="file"
                       onChange={(e) => setPanDocFile(e.target.files?.[0] || null)}
-                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                      className="w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                     />
                   </div>
                   <div>
@@ -964,7 +964,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <input
                       type="file"
                       onChange={(e) => setCertificateDocFile(e.target.files?.[0] || null)}
-                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                      className="w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                     />
                   </div>
                 </div>
@@ -973,10 +973,10 @@ export const StaffOnboardingManager: React.FC = () => {
               {/* 3. Addresses */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-1">
-                  <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+                  <h4 className="font-bold text-slate-800 text-[12px]">
                     3. Address Details (Current & Permanent)
                   </h4>
-                  <label className="inline-flex items-center space-x-1.5 text-[11px] text-blue-700 font-medium cursor-pointer">
+                  <label className="inline-flex items-center space-x-1.5 text-[12px] text-blue-700 font-medium cursor-pointer">
                     <input
                       type="checkbox"
                       checked={sameAsCurrent}
@@ -1012,7 +1012,7 @@ export const StaffOnboardingManager: React.FC = () => {
 
               {/* 4. Bank Details */}
               <div className="space-y-3">
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1">
+                <h4 className="font-bold text-slate-800 text-[12px] border-b border-slate-200 pb-1">
                   4. Bank Details & Name-Printed Cancelled Cheque
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1038,7 +1038,7 @@ export const StaffOnboardingManager: React.FC = () => {
                       }`}
                     />
                     {bankMismatch && (
-                      <span className="text-[10px] text-red-600 font-semibold">
+                      <span className="text-[11px] text-red-600 font-semibold">
                         Account numbers do not match!
                       </span>
                     )}
@@ -1050,7 +1050,7 @@ export const StaffOnboardingManager: React.FC = () => {
                       required
                       value={ifscCode}
                       onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono uppercase"
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
                     />
                   </div>
                   <div>
@@ -1070,7 +1070,7 @@ export const StaffOnboardingManager: React.FC = () => {
                     <input
                       type="file"
                       onChange={(e) => setCancelledChequeFile(e.target.files?.[0] || null)}
-                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                      className="w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                     />
                   </div>
                 </div>
@@ -1079,7 +1079,7 @@ export const StaffOnboardingManager: React.FC = () => {
               {/* Login account (new staff only): Mail ID + default ID and password */}
               {!editingStaff && (
                 <div className="space-y-3 p-3 rounded-xl bg-blue-50/60 border border-blue-200">
-                  <h4 className="font-bold text-blue-900 uppercase tracking-wider text-[11px]">Login Details (required)</h4>
+                  <h4 className="font-bold text-blue-900 text-[12px]">Login Details (required)</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Mail ID *</label>
@@ -1107,7 +1107,7 @@ export const StaffOnboardingManager: React.FC = () => {
                       />
                     </div>
                   </div>
-                  <p className="text-[10px] text-blue-800">
+                  <p className="text-[11px] text-blue-800">
                     A default Login ID (AS-###) is generated. The staff member signs in with the Mail ID or Login ID and this password.
                   </p>
                 </div>
@@ -1115,7 +1115,7 @@ export const StaffOnboardingManager: React.FC = () => {
 
               {/* 5. Designation, Nature & Whom to Report */}
               <div className="space-y-3">
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1">
+                <h4 className="font-bold text-slate-800 text-[12px] border-b border-slate-200 pb-1">
                   5. Designation & Reporting Managers
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1146,7 +1146,7 @@ export const StaffOnboardingManager: React.FC = () => {
                             key={u.user_id}
                             type="button"
                             onClick={() => toggleReportPerson(label)}
-                            className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition cursor-pointer ${
+                            className={`px-2.5 py-1 rounded-full border text-[12px] font-medium transition cursor-pointer ${
                               checked
                                 ? 'bg-blue-600 text-white border-blue-600'
                                 : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
@@ -1193,12 +1193,12 @@ export const StaffOnboardingManager: React.FC = () => {
       {approvalModalStaff && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="bg-gradient-to-r from-slate-900 to-blue-900 text-white px-6 py-4 flex items-center justify-between">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold">
                   Admin Remark & Approval — {approvalModalStaff.first_name} {approvalModalStaff.last_name}
                 </h3>
-                <p className="text-[11px] text-blue-200">
+                <p className="text-[12px] text-blue-200">
                   Current ID: {approvalModalStaff.emp_code} ({approvalModalStaff.id_type}) • Approving converts Temp ID to Permanent ID.
                 </p>
               </div>
@@ -1256,7 +1256,7 @@ export const StaffOnboardingManager: React.FC = () => {
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <h5 className="font-bold text-slate-700 text-[11px] uppercase">
+                <h5 className="font-bold text-slate-700 text-[12px]">
                   Official Onboarding Contact (Post-Approval)
                 </h5>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1290,7 +1290,7 @@ export const StaffOnboardingManager: React.FC = () => {
                   <input
                     type="file"
                     onChange={(e) => setJoiningLetterFile(e.target.files?.[0] || null)}
-                    className="w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                    className="w-full text-[12px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                   />
                 </div>
                 <div>
@@ -1298,7 +1298,7 @@ export const StaffOnboardingManager: React.FC = () => {
                   <input
                     type="file"
                     onChange={(e) => setOfferLetterFile(e.target.files?.[0] || null)}
-                    className="w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                    className="w-full text-[12px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                   />
                 </div>
                 <div>
@@ -1306,7 +1306,7 @@ export const StaffOnboardingManager: React.FC = () => {
                   <input
                     type="file"
                     onChange={(e) => setMemoFile(e.target.files?.[0] || null)}
-                    className="w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-amber-50 file:text-amber-700"
+                    className="w-full text-[12px] file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-amber-50 file:text-amber-700"
                   />
                 </div>
               </div>

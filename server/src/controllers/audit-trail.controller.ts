@@ -50,7 +50,7 @@ export const listAuditTrail = async (req: AuthenticatedRequest, res: Response): 
       total,
       page,
       page_size: pageSize,
-      entity_types: entityTypes.map((e) => e.entity_type).sort(),
+      entity_types: entityTypes.map((e) => e.entity_type).filter((t) => t !== 'User').sort(),
       actors,
     });
   } catch (error: any) {

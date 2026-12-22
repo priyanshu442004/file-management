@@ -142,7 +142,7 @@ export const AttachmentPreview: React.FC<{
             <div className="text-sm font-bold text-slate-900 truncate" title={name}>
               {name}
             </div>
-            {sizeText && <div className="text-[10px] text-slate-500">{sizeText}</div>}
+            {sizeText && <div className="text-[11px] text-slate-500">{sizeText}</div>}
           </div>
           <button
             type="button"

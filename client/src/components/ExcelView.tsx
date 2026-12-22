@@ -6,6 +6,7 @@ import { transformExcelToFortune, transformFortuneToExcel } from '@corbe30/fortu
 import * as feConstants from '@corbe30/fortune-excel/dist/common/constant';
 import * as feEmf from '@corbe30/fortune-excel/dist/common/emf';
 import JSZip from 'jszip';
+import { LEAD_SHEET, LeadInfo, buildLeadSheet, refreshLeadSheet, showIndianFigures } from '../utils/leadSchedule';
 import api from '../services/api';
 import { ConfirmDialog } from './ContextMenu';
 import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw, Upload } from 'lucide-react';
@@ -30,6 +31,8 @@ type Props = {
   file?: AttachedFile;
   /** a sheet put in fresh every time the workbook opens (the trial balance of a lead schedule) */
   extraSheet?: { name: string; rows: (string | number | null)[][] } | null;
+  /** trial balance figures for a lead schedule the app builds itself (no file in the library) */
+  lead?: LeadInfo | null;
   canReview?: boolean;
   /** shown as the main title (the client); the workbook name goes underneath */
   clientName?: string;
@@ -286,7 +289,7 @@ const rowsToSheet = (name: string, rows: (string | number | null)[][], order: nu
       celldata.push({ r: ri, c: ci, v: cell });
     })
   );
-  const widths = [110, 320, 190, 230, 140, 140];
+  const widths = [110, 360, 160, 160];
   return {
     name,
     id: id || `tb-${Date.now()}`,
@@ -501,7 +504,7 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
+const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
   const [key, setKey] = useState(0);
@@ -551,7 +554,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
       return workbookToSheets(new File([buf], file.file_name));
     }
     // A workbook added by the team starts as a blank sheet
-    if (!sub.template) return blankWorkbook();
+    if (!sub.template) return lead?.lines.length ? [buildLeadSheet(lead)] : blankWorkbook();
     const variant = sub.template.has_view ? 'view' : 'original';
     const buf = (await api.get(`/checklist-files/${sub.template.file_id}/file?variant=${variant}`, { responseType: 'arraybuffer' })).data;
     const name = sub.template.has_view ? `${fileBase}.xlsx` : sub.template.name;
@@ -562,8 +565,10 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
     return cleanSheets(parsed);
   }, [sub.template, fileBase, file]);
 
+  const loadSeq = useRef(0);
   const load = useCallback(
     async (forceTemplate = false) => {
+      const mine = ++loadSeq.current;
       setSheets(null);
       setDocSheets(null);
       setError(null);
@@ -587,6 +592,20 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
           setSource(file ? 'template' : sub.template ? 'template' : 'blank');
         }
         if (!data.length) throw new Error('The workbook has no sheets.');
+        // A saved lead schedule of the app takes the figures of a newer trial balance
+        let refreshed = false;
+        if (lead?.lines.length && !forceTemplate) {
+          const at = data.findIndex((x) => x?.name === LEAD_SHEET);
+          const newer = sub.workbook_updated_at && new Date(lead.importedAt) > new Date(sub.workbook_updated_at);
+          if (at >= 0 && newer) {
+            const next = refreshLeadSheet(data[at], lead);
+            if (next) {
+              data[at] = next;
+              refreshed = true;
+            } else onToast('error', 'This lead schedule holds your team’s own changes, so it was not updated. The new figures are on the Trial Balance sheet.');
+          }
+        }
+        data.filter((x) => x?.name === LEAD_SHEET).forEach(showIndianFigures);
         // The lead schedule's trial balance figures, always as last imported
         if (extraSheet?.rows?.length) {
           const at = data.findIndex((x) => x?.name === extraSheet.name);
@@ -594,12 +613,13 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
           if (at >= 0) data[at] = sheet;
           else data.push(sheet);
         }
+        if (mine !== loadSeq.current) return; // opened again meanwhile
         // Exactly one sheet must be the active one
         if (!data.some((s) => s.status === 1 || s.status === '1')) data[0].status = 1;
         loadedAt.current = Date.now();
         touched.current = false;
-        baseline.current = forceTemplate ? '' : null;
-        setDirty(forceTemplate);
+        baseline.current = forceTemplate || refreshed ? '' : null;
+        setDirty(forceTemplate || refreshed);
         setSheets(data);
         setKey((k) => k + 1);
       } catch (err: any) {
@@ -614,11 +634,25 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
     load();
   }, [load]);
 
-  // Column widths and row heights from the file (the grid needs them applied after it mounts)
+  // Column widths and row heights from the file. The grid takes them only once its sheets are in place;
+  // asking earlier crashes it ("sheet not found"), so wait for that.
   useEffect(() => {
     if (!sheets) return;
-    const t = setTimeout(() => {
+    let tries = 0;
+    let t: ReturnType<typeof setTimeout>;
+    const apply = () => {
+      let ready: Set<string> = new Set();
+      try {
+        ready = new Set((ref.current?.getAllSheets() || []).map((x: any) => x.id));
+      } catch {
+        /* grid still mounting */
+      }
+      if (!ready.size) {
+        if (tries++ < 50) t = setTimeout(apply, 60);
+        return;
+      }
       for (const sh of sheets) {
+        if (!ready.has(sh.id)) continue;
         try {
           if (sh.config?.columnlen) ref.current?.setColumnWidth(sh.config.columnlen, { id: sh.id });
           if (sh.config?.rowlen) ref.current?.setRowHeight(sh.config.rowlen, { id: sh.id });
@@ -626,7 +660,8 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, clientName, onSwitc
           /* sheet not ready yet */
         }
       }
-    }, 60);
+    };
+    t = setTimeout(apply, 60);
     return () => clearTimeout(t);
   }, [sheets, key]);
 

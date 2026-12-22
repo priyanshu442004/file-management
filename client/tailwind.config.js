@@ -6,6 +6,13 @@ export default {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['Inter', 'Segoe UI', 'system-ui', '-apple-system', 'Roboto', 'sans-serif'],
+      },
+      fontSize: {
+        // The app's working size: 13px reads comfortably in dense tables
+        xs: ['0.8125rem', { lineHeight: '1.2rem' }],
+      },
       colors: {
         audit: {
           50: '#f0f7ff',

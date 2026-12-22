@@ -2,242 +2,112 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { CATEGORY_TO_PHASE_MAP, BLUEPRINT_PHASES, UserRole, getVisibleSubordinateRoles, isDoneStatus } from '../../../shared/types';
+import { statsOf, visibleRows } from './engagements.controller';
+
+const DAY = 1000 * 60 * 60 * 24;
+/** Points of work listed for one person on the dashboard. */
+const MY_WORK_LIMIT = 8;
 
 export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const callerRole = (req.user?.role || 'Article Trainee') as UserRole;
+    const callerId = req.user?.user_id || 0;
     const visibleRoles = getVisibleSubordinateRoles(callerRole);
 
-    const [clients, visibleUsers, engagements, workingItems, logs, attachmentsCount] = await Promise.all([
-      prisma.client.findMany({
-        include: {
-          engagements: {
-            include: {
-              audit_type: true,
-              working_items: {
-                include: {
-                  checklist_item: true,
-                },
-              },
-            },
-          },
-        },
-        orderBy: { client_id: 'asc' },
-      }),
+    const [clientsCount, visibleUsers, engagements, logs] = await Promise.all([
+      prisma.client.count(),
       prisma.user.findMany({
-        where: {
-          role: { in: visibleRoles },
-        },
-        select: {
-          user_id: true,
-          name: true,
-          email: true,
-          role: true,
-          login_id: true,
-          is_active: true,
-          created_at: true,
-        },
-        orderBy: { created_at: 'asc' },
+        where: { role: { in: visibleRoles }, is_active: true },
+        select: { user_id: true, name: true, role: true },
+        orderBy: { name: 'asc' },
       }),
       prisma.auditEngagement.findMany({
-        include: {
-          client: true,
-          audit_type: true,
+        select: {
+          engagement_id: true,
+          start_date: true,
+          end_date: true,
+          status: true,
+          checklist_layout: true,
+          client: { select: { client_id: true, client_name: true, profile_pic_key: true } },
+          audit_type: { select: { audit_name: true } },
           working_items: {
-            include: {
+            select: {
+              working_id: true,
+              status: true,
+              is_hidden: true,
+              display_category: true,
+              custom_title: true,
+              custom_ref: true,
+              performed_by: true,
+              reviewed_by: true,
               checklist_item: true,
             },
           },
         },
-        orderBy: { created_at: 'desc' },
-      }),
-      prisma.workingItem.findMany({
-        include: {
-          checklist_item: true,
-        },
+        orderBy: { end_date: 'asc' },
       }),
       prisma.auditActivityLog.findMany({
-        where: callerRole === 'Super Admin' ? {} : {
-          OR: [
-            { actor_id: req.user?.user_id },
-            { actor: { role: { in: visibleRoles } } },
-          ],
+        where: {
+          action: { not: 'USER_LOGIN' },
+          ...(callerRole === 'Super Admin'
+            ? {}
+            : { OR: [{ actor_id: callerId }, { actor: { role: { in: visibleRoles } } }] }),
         },
-        take: 10,
+        take: 8,
         orderBy: { timestamp: 'desc' },
-        include: {
-          actor: { select: { user_id: true, name: true, role: true } },
-        },
+        include: { actor: { select: { user_id: true, name: true, role: true } } },
       }),
-      prisma.attachment.count().catch(() => 38),
     ]);
 
-    const clientsCount = clients.length;
-    const usersCount = visibleUsers.length;
+    const today = Date.now();
+    const rowsOf = new Map<number, any[]>(engagements.map((e) => [e.engagement_id, visibleRows(e)]));
+    const active = engagements.filter((e) => e.status !== 'Completed');
+    const activeRows = active.flatMap((e) => rowsOf.get(e.engagement_id)!.map((w) => ({ ...w, eng: e })));
 
-    // Subordinate role breakdown
     const roleBreakdown: Record<string, number> = {};
-    for (const r of visibleRoles) {
-      roleBreakdown[r] = visibleUsers.filter((u) => u.role === r).length;
-    }
+    for (const r of visibleRoles) roleBreakdown[r] = visibleUsers.filter((u) => u.role === r).length;
 
-    // Status counts
-    const statusCounts = {
-      notStarted: workingItems.filter((w) => w.status === 'Not Started').length,
-      started: workingItems.filter((w) => w.status === 'Started').length,
-      inProgress: workingItems.filter((w) => w.status === 'In Progress').length,
-      pending: workingItems.filter((w) => isDoneStatus(w.status)).length,
-      total: workingItems.length,
-    };
+    const phaseBreakdown = BLUEPRINT_PHASES.map((phase) => ({
+      phase,
+      ...statsOf(activeRows.filter((w) => CATEGORY_TO_PHASE_MAP[w.checklist_item.phase_category] === phase)),
+    }));
 
-    // Phase-wise breakdown across 5 Blueprint phases
-    const phaseBreakdown = BLUEPRINT_PHASES.map((phase) => {
-      const itemsInPhase = workingItems.filter(
-        (w) => CATEGORY_TO_PHASE_MAP[w.checklist_item.phase_category] === phase
-      );
-      const total = itemsInPhase.length;
-      const completed = itemsInPhase.filter((w) => isDoneStatus(w.status)).length;
-      const inProgress = itemsInPhase.filter((w) => w.status === 'In Progress').length;
-      const started = itemsInPhase.filter((w) => w.status === 'Started').length;
-      const notStarted = itemsInPhase.filter((w) => w.status === 'Not Started').length;
+    const engagementList = engagements.map((e) => ({
+      engagement_id: e.engagement_id,
+      client: e.client,
+      audit_name: e.audit_type.audit_name,
+      start_date: e.start_date,
+      end_date: e.end_date,
+      status: e.status,
+      days_left: Math.ceil((e.end_date.getTime() - today) / DAY),
+      stats: statsOf(rowsOf.get(e.engagement_id)!),
+    }));
 
-      return {
-        phase,
-        total,
-        completed,
-        inProgress,
-        started,
-        notStarted,
-        percent: total > 0 ? Math.round(((completed + inProgress * 0.5 + started * 0.25) / total) * 100) : 0,
-      };
+    // Work waiting for the caller: finished checklists to review, then their own open ones
+    const toReview = activeRows.filter(
+      (w) => w.reviewed_by === callerId && ['Completed', 'Modified Since Reviewed'].includes(w.status)
+    );
+    const toDo = activeRows.filter((w) => w.performed_by === callerId && !isDoneStatus(w.status));
+    const workRow = (kind: 'review' | 'do') => (w: any) => ({
+      kind,
+      working_id: w.working_id,
+      engagement_id: w.eng.engagement_id,
+      client_name: w.eng.client.client_name,
+      title: w.custom_title || w.checklist_item.procedure,
+      status: w.status,
+      end_date: w.eng.end_date,
     });
 
-    // 45-day duration tracking for active engagements
-    const engagementTimeline = engagements.map((eng) => {
-      const start = new Date(eng.start_date);
-      const end = new Date(eng.end_date);
-      const today = new Date();
-      const totalDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-      const elapsedDays = Math.max(0, Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-      const remainingDays = Math.max(0, Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
-
-      const wis = eng.working_items || [];
-      const totalWp = wis.length;
-      const pending = wis.filter((w) => isDoneStatus(w.status)).length;
-      const inProgress = wis.filter((w) => w.status === 'In Progress').length;
-      const started = wis.filter((w) => w.status === 'Started').length;
-      const notStarted = wis.filter((w) => w.status === 'Not Started').length;
-      const pct = totalWp > 0 ? Math.round(((pending + inProgress * 0.5 + started * 0.25) / totalWp) * 100) : 0;
-
-      return {
-        engagement_id: eng.engagement_id,
-        client_id: eng.client_id,
-        client_name: eng.client.client_name,
-        audit_name: eng.audit_type.audit_name,
-        start_date: eng.start_date,
-        end_date: eng.end_date,
-        status: eng.status,
-        totalDays,
-        elapsedDays,
-        remainingDays,
-        isCompliant45Days: totalDays <= 45,
-        udin: eng.udin,
-        progressPercent: pct,
-        statusCounts: {
-          total: totalWp,
-          pending,
-          inProgress,
-          started,
-          notStarted,
-        },
-      };
-    });
-
-    // Per-client progress breakdown for interactive client selection
-    const clientsList = clients.map((c) => {
-      const activeEng = c.engagements[0];
-      if (!activeEng) {
-        return {
-          client_id: c.client_id,
-          client_name: c.client_name,
-          engagement_id: null,
-          engagement_name: 'No engagement yet',
-          status: 'Ready',
-          progress: 0,
-          totalProcedures: 0,
-          pendingCount: 0,
-          inProgressCount: 0,
-          startedCount: 0,
-          notStartedCount: 0,
-          totalDays: 0,
-          elapsedDays: 0,
-          remainingDays: 0,
-          startDate: null,
-          endDate: null,
-          isCompliant45Days: true,
-          phaseBreakdown: [],
-        };
-      }
-
-      const wis = activeEng.working_items || [];
-      const totalWp = wis.length;
-      const pending = wis.filter((w) => isDoneStatus(w.status)).length;
-      const inProgress = wis.filter((w) => w.status === 'In Progress').length;
-      const started = wis.filter((w) => w.status === 'Started').length;
-      const notStarted = wis.filter((w) => w.status === 'Not Started').length;
-      const progressPercent =
-        totalWp > 0
-          ? Math.round(((pending + inProgress * 0.5 + started * 0.25) / totalWp) * 100)
-          : 0;
-
-      const start = new Date(activeEng.start_date);
-      const end = new Date(activeEng.end_date);
-      const today = new Date();
-      const totalDays = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-      const elapsedDays = Math.max(0, Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-      const remainingDays = Math.max(0, Math.ceil((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
-
-      const clientPhaseBreakdown = BLUEPRINT_PHASES.map((phase) => {
-        const items = wis.filter(
-          (w) => CATEGORY_TO_PHASE_MAP[w.checklist_item.phase_category] === phase
-        );
-        const t = items.length;
-        const comp = items.filter((w) => isDoneStatus(w.status)).length;
-        const inP = items.filter((w) => w.status === 'In Progress').length;
-        const st = items.filter((w) => w.status === 'Started').length;
-        const nSt = items.filter((w) => w.status === 'Not Started').length;
-        return {
-          phase,
-          total: t,
-          completed: comp,
-          inProgress: inP,
-          started: st,
-          notStarted: nSt,
-          percent: t > 0 ? Math.round(((comp + inP * 0.5 + st * 0.25) / t) * 100) : 0,
-        };
-      });
-
-      return {
-        client_id: c.client_id,
-        client_name: c.client_name,
-        engagement_id: activeEng.engagement_id,
-        engagement_name: activeEng.audit_type?.audit_name || 'Limited Review (SEBI LODR & SRE 2410)',
-        status: activeEng.status === 'Active' ? 'In Review' : activeEng.status,
-        progress: progressPercent,
-        totalProcedures: totalWp,
-        pendingCount: pending,
-        inProgressCount: inProgress,
-        startedCount: started,
-        notStartedCount: notStarted,
-        totalDays,
-        elapsedDays,
-        remainingDays,
-        startDate: activeEng.start_date,
-        endDate: activeEng.end_date,
-        isCompliant45Days: totalDays <= 45,
-        phaseBreakdown: clientPhaseBreakdown,
-      };
-    });
+    // Checklists per person: the caller and the roles below them
+    const people = new Map(visibleUsers.map((u) => [u.user_id, u]));
+    if (req.user && !people.has(callerId)) people.set(callerId, { user_id: callerId, name: req.user.name, role: callerRole });
+    const workload = [...people.values()]
+      .map((u) => {
+        const mine = activeRows.filter((w) => w.performed_by === u.user_id);
+        return { ...u, ...statsOf(mine) };
+      })
+      .filter((u) => u.total > 0)
+      .sort((a, b) => b.total - b.completedOrPending - (a.total - a.completedOrPending));
 
     res.json({
       success: true,
@@ -247,23 +117,19 @@ export const getDashboardMetrics = async (req: AuthenticatedRequest, res: Respon
         subordinate_breakdown: roleBreakdown,
         summary: {
           clientsCount,
-          usersCount,
+          usersCount: visibleUsers.length,
           engagementsCount: engagements.length,
-          activeEngagements: engagements.filter((e) => e.status === 'Active').length,
-          statusCounts,
-          overallProgressPercent:
-            statusCounts.total > 0
-              ? Math.round(
-                  ((statusCounts.pending + statusCounts.inProgress * 0.5 + statusCounts.started * 0.25) /
-                    statusCounts.total) *
-                    100
-                )
-              : 0,
+          activeEngagements: active.length,
+          checklists: statsOf(activeRows),
         },
         phaseBreakdown,
-        engagementTimeline,
-        clientsList,
-        evidenceFilesCount: attachmentsCount || 38,
+        engagements: engagementList,
+        my_work: {
+          review_count: toReview.length,
+          todo_count: toDo.length,
+          items: [...toReview.map(workRow('review')), ...toDo.map(workRow('do'))].slice(0, MY_WORK_LIMIT),
+        },
+        workload,
         recentLogs: logs,
       },
     });

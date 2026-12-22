@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Upload, Loader2, Scale, CheckCircle2, AlertTriangle, Link2, FileSpreadsheet, Search } from 'lucide-react';
+import { X, Upload, Loader2, Scale, CheckCircle2, AlertTriangle, Link2, FileSpreadsheet, Plus, Search } from 'lucide-react';
 import api from '../services/api';
 import { parseTrialBalance, formatAmount, ParsedTb } from '../utils/trialBalance';
 
@@ -60,8 +60,8 @@ export const TrialBalanceImport: React.FC<{
   const categories = useMemo(() => {
     const out: { name: string; rows: RowOpt[] }[] = [];
     rows.forEach((r) => {
-      const last = out[out.length - 1];
-      if (last && last.name === r.category) last.rows.push(r);
+      const same = out.find((c) => c.name === r.category);
+      if (same) same.rows.push(r);
       else out.push({ name: r.category, rows: [r] });
     });
     return out;
@@ -84,7 +84,7 @@ export const TrialBalanceImport: React.FC<{
           lines: tb.lines,
         })
       ).data.data;
-      onImported(`Trial balance imported: ${res.lines} lines, ${res.linked} linked to checklists.`);
+      onImported(`Trial balance imported: ${res.lines} lines, ${res.linked} linked to checklists.${res.leads_created ? ` ${res.leads_created} lead ${res.leads_created === 1 ? 'schedule' : 'schedules'} created.` : ''}`);
     } catch (e: any) {
       onError(e?.response?.data?.error || 'Could not import the trial balance.');
     } finally {
@@ -97,13 +97,13 @@ export const TrialBalanceImport: React.FC<{
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" onClick={() => !saving && onClose()} />
       <div role="dialog" aria-modal="true" aria-label="Import trial balance" className="relative w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="shrink-0 flex items-center gap-3 px-5 py-4 border-b border-slate-200">
-          <span className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+          <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <Scale className="w-5 h-5" />
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold text-slate-900">Import trial balance</h2>
             <p className="text-xs text-slate-500">
-              {tb ? 'Check where each group goes, then import.' : 'Excel or CSV. Each group is linked to the checklist of the same area, and its figures show on that checklist’s lead schedule.'}
+              {tb ? 'Check where each group goes, then import.' : 'Excel or CSV. Figures go to the lead schedule of the matching checklist.'}
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
@@ -125,24 +125,24 @@ export const TrialBalanceImport: React.FC<{
                 const f = e.dataTransfer.files?.[0];
                 if (f) pick(f);
               }}
-              className={`rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${dragOver ? 'border-indigo-400 bg-indigo-50' : 'border-slate-200 bg-slate-50/60'}`}
+              className={`rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${dragOver ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-slate-50/60'}`}
             >
               {reading ? (
                 <div className="inline-flex items-center gap-2 text-sm text-slate-600">
-                  <Loader2 className="w-5 h-5 animate-spin text-indigo-600" /> Reading the trial balance...
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-600" /> Reading the trial balance...
                 </div>
               ) : (
                 <>
-                  <FileSpreadsheet className="mx-auto w-10 h-10 text-indigo-400" />
+                  <FileSpreadsheet className="mx-auto w-10 h-10 text-blue-400" />
                   <p className="mt-3 text-sm font-semibold text-slate-700">Drop the trial balance here, or</p>
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
-                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
+                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" /> Choose file
                   </button>
-                  <p className="mt-4 text-[11px] text-slate-500 max-w-md mx-auto">
+                  <p className="mt-4 text-[12px] text-slate-500 max-w-md mx-auto">
                     The file needs a header row with a <strong>Group</strong> column. The <strong>last two columns</strong> are taken as the figures (for example FY 26-27 and FY 25-26).
                   </p>
                 </>
@@ -177,7 +177,7 @@ export const TrialBalanceImport: React.FC<{
               <span className={`inline-flex items-center gap-1 font-semibold ${linked === groups.length ? 'text-emerald-700' : 'text-amber-700'}`}>
                 <Link2 className="w-3.5 h-3.5" /> {linked} of {groups.length} groups linked ({linkedLines} lines)
               </span>
-              <button type="button" onClick={() => { setTb(null); setFile(null); }} className="ml-auto text-indigo-700 font-semibold hover:underline cursor-pointer">
+              <button type="button" onClick={() => { setTb(null); setFile(null); }} className="ml-auto text-blue-700 font-semibold hover:underline cursor-pointer">
                 Choose another file
               </button>
             </div>
@@ -194,14 +194,14 @@ export const TrialBalanceImport: React.FC<{
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                   placeholder="Find a group or checklist..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300"
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
                 />
               </div>
             </div>
             <div className="flex-1 min-h-0 overflow-auto px-5 py-3">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-white z-10">
-                  <tr className="text-left text-[11px] text-slate-500 border-b border-slate-200">
+                  <tr className="text-left text-[12px] text-slate-500 border-b border-slate-200">
                     <th className="py-2 pr-3 font-semibold">Group in the trial balance</th>
                     <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">{tb.cur_label}</th>
                     <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">{tb.prev_label}</th>
@@ -217,7 +217,7 @@ export const TrialBalanceImport: React.FC<{
                       <tr key={g.group || '(none)'} className="border-b border-slate-100 align-top">
                         <td className="py-2 pr-3">
                           <div className="font-semibold text-slate-800">{g.group || <span className="italic text-slate-400">(no group)</span>}</div>
-                          <div className="text-[11px] text-slate-400">
+                          <div className="text-[12px] text-slate-400">
                             {g.lines} {g.lines === 1 ? 'line' : 'lines'}
                           </div>
                         </td>
@@ -232,7 +232,7 @@ export const TrialBalanceImport: React.FC<{
                               setMap((m) => ({ ...m, [g.group]: v }));
                               setAuto((a) => ({ ...a, [g.group]: null }));
                             }}
-                            className={`w-full rounded-lg border px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 ${
+                            className={`w-full rounded-lg border px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-100 ${
                               wid ? 'border-slate-200 text-slate-800' : 'border-amber-300 text-amber-800 bg-amber-50/50'
                             }`}
                           >
@@ -249,21 +249,21 @@ export const TrialBalanceImport: React.FC<{
                             ))}
                           </select>
                           {auto[g.group] && (
-                            <div className="mt-0.5 text-[10px] text-slate-400">{auto[g.group] === 'remembered' ? 'As linked last time' : 'Suggested from the names'}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">{auto[g.group] === 'remembered' ? 'As linked last time' : 'Suggested from the names'}</div>
                           )}
                         </td>
                         <td className="py-2 pl-3">
                           {!row ? (
-                            <span className="text-[11px] text-slate-400">—</span>
+                            <span className="text-[12px] text-slate-400">—</span>
                           ) : row.leads.length ? (
-                            <span className="inline-flex items-start gap-1 text-[11px] text-emerald-700">
+                            <span className="inline-flex items-start gap-1 text-[12px] text-emerald-700">
                               <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-px" />
                               <span>{row.leads.map((l) => l.description).join(', ')}</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-start gap-1 text-[11px] text-amber-700" title="The figures still show on the checklist page">
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
-                              No lead schedule in this checklist
+                            <span className="inline-flex items-start gap-1 text-[12px] text-blue-700" title="This checklist has no lead schedule yet">
+                              <Plus className="w-3.5 h-3.5 shrink-0 mt-px" />
+                              New lead schedule
                             </span>
                           )}
                         </td>
@@ -274,7 +274,7 @@ export const TrialBalanceImport: React.FC<{
               </table>
             </div>
             <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-3 border-t border-slate-200 bg-slate-50">
-              <span className="text-[11px] text-slate-500">Groups left as “Not linked” are kept with the trial balance but don’t show on any checklist.</span>
+              <span className="text-[12px] text-slate-500">Groups left as “Not linked” are kept with the trial balance but don’t show on any checklist.</span>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={onClose} disabled={saving} className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
                   Cancel
@@ -283,7 +283,7 @@ export const TrialBalanceImport: React.FC<{
                   type="button"
                   onClick={doImport}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
                 >
                   {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import {tb.lines.length} lines
                 </button>

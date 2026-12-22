@@ -35,9 +35,9 @@ export const AdditionalActivities: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
             Governance Activities (TCWG)
           </h1>
           <p className="text-xs text-slate-500 mt-1">
@@ -47,7 +47,7 @@ export const AdditionalActivities: React.FC = () => {
       </div>
 
       {/* Info Card */}
-      <div className="bg-gradient-to-r from-slate-900 to-indigo-950 p-5 rounded-xl text-white shadow-sm flex items-start space-x-3 text-xs">
+      <div className="bg-slate-900 p-5 rounded-xl text-white shadow-sm flex items-start space-x-3 text-xs">
         <HelpCircle className="w-5 h-5 text-teal-300 shrink-0 mt-0.5" />
         <div className="space-y-1">
           <p className="font-semibold text-teal-200">
@@ -84,7 +84,7 @@ export const AdditionalActivities: React.FC = () => {
                 </div>
 
                 <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                     act.status === 'Completed'
                       ? 'bg-emerald-100 text-emerald-800'
                       : act.status === 'In Progress'
@@ -101,7 +101,7 @@ export const AdditionalActivities: React.FC = () => {
               {/* Mode & Status Controls */}
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex items-center space-x-2">
-                  <span className="text-slate-500 text-[11px]">Workflow Mode:</span>
+                  <span className="text-slate-500 text-[12px]">Workflow Mode:</span>
                   <select
                     value={act.mode}
                     onChange={(e) =>
@@ -121,7 +121,7 @@ export const AdditionalActivities: React.FC = () => {
                       onClick={() =>
                         updateMutation.mutate({ id: act.activity_id, status: 'Completed' })
                       }
-                      className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-[11px] transition"
+                      className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-[12px] transition"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Mark Complete</span>
@@ -131,7 +131,7 @@ export const AdditionalActivities: React.FC = () => {
                       onClick={() =>
                         updateMutation.mutate({ id: act.activity_id, status: 'In Progress' })
                       }
-                      className="px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 text-[11px]"
+                      className="px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 text-[12px]"
                     >
                       Reopen
                     </button>

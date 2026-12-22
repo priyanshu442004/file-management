@@ -22,6 +22,9 @@ import { recomputeParentStatus } from './sub-checklist.controller';
 const TABLE_CLIENT = /analytx/i;
 const TABLE_TEMPLATES = [/^A2\s*Client Acceptance/i, /^A9\.01\b/i];
 const MAX_CELL_TEXT = 5000;
+const MAX_EXTRA_VALUES = 20;
+/** The firm does not use the "Prospective Clients" page: it is not shown (anything stored in it is kept). */
+export const isRetiredTable = (name: string) => /^\s*prospective\s+client/i.test(name);
 
 const attachmentSelect = {
   attachment_id: true,
@@ -85,7 +88,7 @@ export const ensureChecklistTables = async (workingId: number): Promise<void> =>
     try {
       const buf = await readTemplate(sub.template_id!);
       if (!buf) continue;
-      const defs = await workbookToTables(buf);
+      const defs = (await workbookToTables(buf)).filter((d) => !isRetiredTable(d.name));
       if (!defs.some((d) => d.columns.length > 0)) continue;
       await prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918274000000 + sub.sub_id);
@@ -126,9 +129,11 @@ const log = async (req: AuthenticatedRequest, action: string, subId: number, det
   });
 };
 
+/** a: chosen answer, t: text or date, x: further values added to the same cell. */
+type CellValue = { a?: string; t?: string; x?: string[] };
 /** Keeps only the cells of real columns, with trimmed text. `null` clears a cell. */
-const cleanCells = (input: any, columns: any[]): Record<string, { a?: string; t?: string } | null> => {
-  const out: Record<string, { a?: string; t?: string } | null> = {};
+export const cleanCells = (input: any, columns: any[]): Record<string, CellValue | null> => {
+  const out: Record<string, CellValue | null> = {};
   if (!input || typeof input !== 'object') return out;
   const cols = new Map(columns.map((c: any) => [c.key, c]));
   for (const [key, v] of Object.entries(input)) {
@@ -138,18 +143,26 @@ const cleanCells = (input: any, columns: any[]): Record<string, { a?: string; t?
       out[key] = null;
       continue;
     }
-    const cell: { a?: string; t?: string } = {};
+    const cell: CellValue = {};
+    const x = (v as any)?.x;
     const a = (v as any)?.a;
     const t = (v as any)?.t;
     if (a !== undefined && a !== null && a !== '') {
       const s = String(a).trim();
       // Only a choice column has an answer, and only one of its own choices
       if (col.kind === 'choice' && (!Array.isArray(col.choices) || col.choices.includes(s))) cell.a = s.slice(0, 50);
-      else if (t === undefined || t === null) continue; // an answer that doesn't fit, and nothing else: leave the cell as it is
+      else if ((t === undefined || t === null) && !Array.isArray(x)) continue; // an answer that doesn't fit, and nothing else: leave the cell as it is
     }
     if (t !== undefined && t !== null) {
       const s = String(t).replace(/\r/g, '').slice(0, MAX_CELL_TEXT);
       if (s.trim()) cell.t = s;
+    }
+    if (Array.isArray(x)) {
+      const more = x
+        .slice(0, MAX_EXTRA_VALUES)
+        .map((m) => String(m ?? '').replace(/\r/g, '').slice(0, MAX_CELL_TEXT))
+        .filter((m) => m.trim());
+      if (more.length) cell.x = more;
     }
     out[key] = Object.keys(cell).length ? cell : null;
   }
@@ -187,7 +200,7 @@ export const getSubItemTables = async (req: AuthenticatedRequest, res: Response)
       data: {
         sub_id: sub.sub_id,
         status: sub.status,
-        tables: tables.map((t) => ({
+        tables: tables.filter((t) => !isRetiredTable(t.name)).map((t) => ({
           ...t,
           rows: t.rows.map((r) => ({ ...r, created_by_name: r.created_by ? names.get(r.created_by) || null : null })),
         })),

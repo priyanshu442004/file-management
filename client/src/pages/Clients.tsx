@@ -122,7 +122,7 @@ const inputCls =
 
 const SectionTitle: React.FC<{ n: number; title: string; right?: React.ReactNode }> = ({ n, title, right }) => (
   <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-    <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">
+    <h4 className="font-bold text-slate-800 text-[12px]">
       {n}. {title}
     </h4>
     {right}
@@ -395,8 +395,8 @@ export const Clients: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Clients</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Clients</h1>
 
         {canManageClients && (
           <button
@@ -404,7 +404,7 @@ export const Clients: React.FC = () => {
             className="inline-flex items-center space-x-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-sm transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Register New Client</span>
+            <span>New client</span>
           </button>
         )}
       </div>
@@ -454,11 +454,11 @@ export const Clients: React.FC = () => {
                       <ClientLogo client={client} size="md" />
                       <div className="min-w-0">
                         <h3 className="font-semibold text-slate-900 text-sm leading-tight truncate">{client.client_name}</h3>
-                        <span className="text-[10px] text-slate-500 block truncate">
+                        <span className="text-[11px] text-slate-500 block truncate">
                           {[client.constitution_type, client.nature_of_client].filter(Boolean).join(' · ') || 'Nature of business not set'}
                         </span>
                         {(client.cin || client.tan) && (
-                          <span className="text-[10px] text-slate-400 font-mono block truncate">
+                          <span className="text-[11px] text-slate-400 font-mono block truncate">
                             {[client.cin && `CIN ${client.cin}`, client.tan && `TAN ${client.tan}`].filter(Boolean).join(' · ')}
                           </span>
                         )}
@@ -466,14 +466,14 @@ export const Clients: React.FC = () => {
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       {client.msme_status === 'Yes' && (
-                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
                           MSME
                         </span>
                       )}
                       {canManageClients && (
                         <button
                           onClick={() => openEdit(client)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 text-[10px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
                         >
                           <Pencil className="w-3 h-3" /> Edit
                         </button>
@@ -486,7 +486,7 @@ export const Clients: React.FC = () => {
                       <div className="flex items-center space-x-2">
                         <Star className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                         <span className="text-slate-900 font-medium truncate">{primary?.name || client.contact_person}</span>
-                        <span className="text-[10px] text-slate-400">Primary</span>
+                        <span className="text-[11px] text-slate-400">Primary</span>
                       </div>
                     )}
                     {(primary?.email || client.email) && (
@@ -504,7 +504,7 @@ export const Clients: React.FC = () => {
                     {client.address && (
                       <div className="flex items-start space-x-2 text-slate-500">
                         <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                        <span className="text-[11px] line-clamp-2">{client.address}</span>
+                        <span className="text-[12px] line-clamp-2">{client.address}</span>
                       </div>
                     )}
                     {regs.length > 0 && (
@@ -515,7 +515,7 @@ export const Clients: React.FC = () => {
                             <span
                               key={g.gstin}
                               title={`${g.state} — ${g.gstin}`}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]"
+                              className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]"
                             >
                               {g.state_code} · {g.gstin}
                             </span>
@@ -531,7 +531,7 @@ export const Clients: React.FC = () => {
                     <Briefcase className="w-3.5 h-3.5" />
                     <span>{client._count?.engagements || 0} Engagements</span>
                   </div>
-                  <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <span className="text-[11px] text-slate-400 flex items-center gap-1">
                     <FileText className="w-3 h-3" />
                     {client._count?.documents || 0} Docs
                   </span>
@@ -548,7 +548,7 @@ export const Clients: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden text-xs">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-slate-900">
-                {editing ? `Edit Client — ${editing.client_name}` : 'Register New Client'}
+                {editing ? `Edit Client — ${editing.client_name}` : 'New client'}
               </h3>
               <button onClick={() => setShowModal(false)} className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-5 h-5" />
@@ -577,7 +577,7 @@ export const Clients: React.FC = () => {
                       <Camera className="w-5 h-5 text-slate-400 group-hover:text-blue-500" />
                     )}
                     {picturePreview && (
-                      <span className="absolute inset-0 bg-slate-900/50 text-white text-[9px] font-semibold items-center justify-center hidden group-hover:flex">
+                      <span className="absolute inset-0 bg-slate-900/50 text-white text-[11px] font-semibold items-center justify-center hidden group-hover:flex">
                         Change
                       </span>
                     )}
@@ -651,7 +651,7 @@ export const Clients: React.FC = () => {
                       maxLength={10}
                       onChange={(e) => setPan(e.target.value.toUpperCase().replace(/\s/g, ''))}
                       placeholder="ABCDE1234F"
-                      className={`${inputCls} font-mono uppercase`}
+                      className={`${inputCls} font-mono`}
                     />
                   </div>
                   <div>
@@ -662,7 +662,7 @@ export const Clients: React.FC = () => {
                       maxLength={21}
                       onChange={(e) => setCin(e.target.value.toUpperCase().replace(/\s/g, ''))}
                       placeholder="L17110MH1973PLC019786"
-                      className={`${inputCls} font-mono uppercase ${cin && !CIN_REGEX.test(cin) && !LLPIN_REGEX.test(cin) ? 'border-amber-400' : ''}`}
+                      className={`${inputCls} font-mono ${cin && !CIN_REGEX.test(cin) && !LLPIN_REGEX.test(cin) ? 'border-amber-400' : ''}`}
                     />
                   </div>
                   <div>
@@ -673,7 +673,7 @@ export const Clients: React.FC = () => {
                       maxLength={10}
                       onChange={(e) => setTan(e.target.value.toUpperCase().replace(/\s/g, ''))}
                       placeholder="DELA12345B"
-                      className={`${inputCls} font-mono uppercase ${tan && !TAN_REGEX.test(tan) ? 'border-amber-400' : ''}`}
+                      className={`${inputCls} font-mono ${tan && !TAN_REGEX.test(tan) ? 'border-amber-400' : ''}`}
                     />
                   </div>
                 </div>
@@ -708,7 +708,7 @@ export const Clients: React.FC = () => {
                   title="GST Registrations"
                   right={
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-slate-500">{gstRows.length} GSTIN(s)</span>
+                      <span className="text-[11px] text-slate-500">{gstRows.length} GSTIN(s)</span>
                       <select
                         value={stateToAdd}
                         onChange={(e) => {
@@ -716,7 +716,7 @@ export const Clients: React.FC = () => {
                           if (e.target.value) addGstState(e.target.value);
                         }}
                         title="Add a GSTIN: pick its state"
-                        className="px-2 py-1 border border-blue-200 rounded bg-blue-50 text-blue-700 font-semibold text-[11px] cursor-pointer max-w-[11rem]"
+                        className="px-2 py-1 border border-blue-200 rounded bg-blue-50 text-blue-700 font-semibold text-[12px] cursor-pointer max-w-[11rem]"
                       >
                         <option value="">+ Add GSTIN</option>
                         {GST_STATES.map((s) => (
@@ -730,11 +730,11 @@ export const Clients: React.FC = () => {
                 />
 
                 {gstRows.length === 0 ? (
-                  <div className="text-[11px] text-slate-400 italic">No GSTIN added (unregistered client). Use “+ Add GSTIN” to add one; a state can have more than one.</div>
+                  <div className="text-[12px] text-slate-400 italic">No GSTIN added (unregistered client). Use “+ Add GSTIN” to add one; a state can have more than one.</div>
                 ) : (
                   <ScrollTable className="rounded-xl border border-slate-200 overflow-clip">
                     <table className="w-full text-xs">
-                      <thead className="bg-slate-50 text-slate-600 text-[10px] uppercase">
+                      <thead className="bg-slate-50 text-slate-600 text-[11px]">
                         <tr>
                           <th className="text-left px-3 py-2 w-48">State</th>
                           <th className="text-left px-3 py-2 w-56">GSTIN *</th>
@@ -747,7 +747,7 @@ export const Clients: React.FC = () => {
                           <tr key={idx} className="align-top">
                             <td className="px-3 py-2">
                               <div className="font-semibold text-slate-800">{g.state}</div>
-                              <div className="text-[10px] text-slate-400 font-mono">Code {g.state_code}</div>
+                              <div className="text-[11px] text-slate-400 font-mono">Code {g.state_code}</div>
                             </td>
                             <td className="px-3 py-2">
                               <input
@@ -755,10 +755,10 @@ export const Clients: React.FC = () => {
                                 value={g.gstin}
                                 onChange={(e) => updateGstin(idx, e.target.value)}
                                 placeholder={`${g.state_code}ABCDE1234F1Z5`}
-                                className={`${inputCls} font-mono uppercase ${gstErrors[idx] && g.gstin ? 'border-red-400 bg-red-50' : ''}`}
+                                className={`${inputCls} font-mono ${gstErrors[idx] && g.gstin ? 'border-red-400 bg-red-50' : ''}`}
                               />
                               {gstErrors[idx] && g.gstin && (
-                                <div className="text-[10px] text-red-600 mt-0.5">{gstErrors[idx]}</div>
+                                <div className="text-[11px] text-red-600 mt-0.5">{gstErrors[idx]}</div>
                               )}
                             </td>
                             <td className="px-3 py-2">
@@ -814,7 +814,7 @@ export const Clients: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setMembers((prev) => [...prev, emptyMember()])}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[11px] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[12px] cursor-pointer"
                       >
                         <Plus className="w-3 h-3" /> Add {role.role}
                       </button>
@@ -837,7 +837,7 @@ export const Clients: React.FC = () => {
                     </select>
                   </div>
                   {role && (
-                    <p className="sm:col-span-2 self-end pb-2 text-[11px] text-slate-500">
+                    <p className="sm:col-span-2 self-end pb-2 text-[12px] text-slate-500">
                       {role.single ? `Enter the ${role.role.toLowerCase()}'s details below.` : `Enter the ${role.plural.toLowerCase()}' details below. Use Add ${role.role} for more than one.`}
                     </p>
                   )}
@@ -845,7 +845,7 @@ export const Clients: React.FC = () => {
                 {role && (
                   <div className="space-y-2">
                     {(role.single ? members.slice(0, 1) : members).map((m, idx) => (
-                      <div key={idx} className="p-3 rounded-xl border space-y-2 bg-indigo-50/40 border-indigo-200">
+                      <div key={idx} className="p-3 rounded-xl border space-y-2 bg-blue-50/40 border-blue-200">
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-slate-700">
                             {role.role}
@@ -855,7 +855,7 @@ export const Clients: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setMembers((prev) => prev.filter((_, i) => i !== idx))}
-                              className="text-red-500 hover:text-red-700 text-[11px] font-semibold cursor-pointer"
+                              className="text-red-500 hover:text-red-700 text-[12px] font-semibold cursor-pointer"
                             >
                               Remove
                             </button>
@@ -892,7 +892,7 @@ export const Clients: React.FC = () => {
                             onChange={(e) =>
                               setMembers((prev) => prev.map((r, i) => (i === idx ? { ...r, pan: e.target.value.toUpperCase().replace(/\s/g, '') } : r)))
                             }
-                            className={`${inputCls} font-mono uppercase ${m.pan && !PAN_REGEX.test(m.pan) ? 'border-amber-400' : ''}`}
+                            className={`${inputCls} font-mono ${m.pan && !PAN_REGEX.test(m.pan) ? 'border-amber-400' : ''}`}
                           />
                           <input
                             type="text"
@@ -917,7 +917,7 @@ export const Clients: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setContacts((prev) => [...prev, emptyContact(false)])}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[11px] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[12px] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Add Contact
                     </button>
@@ -939,7 +939,7 @@ export const Clients: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => removeContact(idx)}
-                            className="text-red-500 hover:text-red-700 text-[11px] font-semibold cursor-pointer"
+                            className="text-red-500 hover:text-red-700 text-[12px] font-semibold cursor-pointer"
                           >
                             Remove
                           </button>
@@ -990,7 +990,7 @@ export const Clients: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setDocRows((prev) => [...prev, emptyDoc('Others')])}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[11px] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-[12px] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Add Document
                     </button>
@@ -999,11 +999,11 @@ export const Clients: React.FC = () => {
 
                 {editing && (editingDocs || []).length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-[10px] uppercase font-bold text-slate-500">Uploaded</div>
+                    <div className="text-[11px] font-bold text-slate-500">Uploaded</div>
                     {(editingDocs || []).map((d) => (
                       <div key={d.document_id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[10px] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[11px] shrink-0">
                             {d.document_type === 'Others' ? `Others: ${d.other_specify || d.document_name}` : d.document_type}
                           </span>
                           <button
@@ -1054,7 +1054,7 @@ export const Clients: React.FC = () => {
                           className={`${inputCls} sm:col-span-4`}
                         />
                       ) : (
-                        <div className="sm:col-span-4 text-[11px] text-slate-500">
+                        <div className="sm:col-span-4 text-[12px] text-slate-500">
                           {d.document_type === 'AOA' ? 'Articles of Association' : 'Memorandum of Association'}
                         </div>
                       )}
@@ -1065,7 +1065,7 @@ export const Clients: React.FC = () => {
                           const files = Array.from(e.target.files || []);
                           setDocRows((prev) => prev.map((r, i) => (i === idx ? { ...r, files } : r)));
                         }}
-                        className="sm:col-span-4 w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
+                        className="sm:col-span-4 w-full text-[12px] file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:bg-blue-50 file:text-blue-700"
                       />
                       <button
                         type="button"

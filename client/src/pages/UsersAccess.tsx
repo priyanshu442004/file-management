@@ -112,7 +112,7 @@ export const UsersAccess: React.FC = () => {
       case 'Quality Partner':
         return 'bg-teal-100 text-teal-800 border-teal-200';
       case 'Manager':
-        return 'bg-indigo-100 text-indigo-800 border-indigo-200';
+        return 'bg-blue-100 text-blue-800 border-blue-200';
       case 'Senior':
         return 'bg-amber-100 text-amber-800 border-amber-200';
       case 'Article Trainee':
@@ -125,9 +125,9 @@ export const UsersAccess: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
             Users & Access
           </h1>
           <p className="text-xs text-slate-500 mt-1">
@@ -183,7 +183,7 @@ export const UsersAccess: React.FC = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
         <ScrollTable>
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider">
+            <thead className="bg-slate-50 text-slate-600 font-semibold">
               <tr>
                 <th className="px-6 py-3">Staff</th>
                 <th className="px-6 py-3">Designation</th>
@@ -223,17 +223,17 @@ export const UsersAccess: React.FC = () => {
                             <div className="font-semibold text-slate-900 flex items-center space-x-1.5">
                               <span>{u.name}</span>
                               {isSelf && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-200 text-slate-700 font-normal">
+                                <span className="px-1.5 py-0.2 rounded text-[11px] bg-slate-200 text-slate-700 font-normal">
                                   You
                                 </span>
                               )}
                             </div>
-                            <div className="text-slate-500 text-[11px]">{u.email}</div>
+                            <div className="text-slate-500 text-[12px]">{u.email}</div>
                           </div>
                         </div>
                       </td>
                       <td className="px-6 py-3.5 whitespace-nowrap">
-                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold ${getRoleBadgeStyle(u.role)}`}>
+                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-bold ${getRoleBadgeStyle(u.role)}`}>
                           {u.role}
                         </span>
                       </td>
@@ -265,7 +265,7 @@ export const UsersAccess: React.FC = () => {
                             {u.is_active === false ? 'Reinstate' : 'Terminate'}
                           </button>
                         ) : (
-                          <span className="text-[11px] text-slate-400 italic">Protected</span>
+                          <span className="text-[12px] text-slate-400 italic">Protected</span>
                         )}
                       </td>
                     </tr>
@@ -281,7 +281,7 @@ export const UsersAccess: React.FC = () => {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
         <div className="flex items-center space-x-2 mb-4">
           <KeyRound className="w-4 h-4 text-blue-600" />
-          <h2 className="text-sm font-semibold text-slate-900 uppercase tracking-wider">
+          <h2 className="text-sm font-semibold text-slate-900">
             RBAC Permission Authority Matrix
           </h2>
         </div>
@@ -304,7 +304,7 @@ export const UsersAccess: React.FC = () => {
                 { r: 'Admin', tier: 2, color: 'text-blue-700', cells: ['Yes (Partner and below)', 'Yes', 'Yes', 'Yes', 'Yes', 'No'] },
                 { r: 'Partner', tier: 3, color: 'text-emerald-700', cells: ['Yes (Manager and below)', 'Yes', 'Yes', 'Yes', 'Yes', 'Yes (Signing / Archival / UDIN)'] },
                 { r: 'Quality Partner', tier: 3, color: 'text-teal-700', cells: ['No', 'Yes', 'Yes', 'Yes', 'Yes (Quality review)', 'Yes (Signing / Archival / UDIN)'] },
-                { r: 'Manager', tier: 4, color: 'text-indigo-700', cells: ['Yes (Senior, Article)', 'Yes', 'Yes (45d max)', 'Yes', 'Yes', 'No'] },
+                { r: 'Manager', tier: 4, color: 'text-blue-700', cells: ['Yes (Senior, Article)', 'Yes', 'Yes (45d max)', 'Yes', 'Yes', 'No'] },
                 { r: 'Senior', tier: 5, color: 'text-amber-700', cells: ['No', 'No', 'No', 'Yes', 'Yes (Query Sheet)', 'No'] },
                 { r: 'Article Trainee', tier: 6, color: 'text-slate-800', cells: ['No', 'No', 'No', 'Yes', 'View Only', 'No'] },
               ].map((row) => (
@@ -403,7 +403,7 @@ export const UsersAccess: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <p className="text-[10px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1">
                   Role selection is strictly restricted to roles subordinate to your account.
                 </p>
               </div>

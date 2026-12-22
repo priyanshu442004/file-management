@@ -36,14 +36,14 @@ export const hiddenHeadings = (layout: any): Set<string> =>
   new Set((Array.isArray(layout) ? layout : []).filter((h: any) => h && h.hidden).map((h: any) => String(h.name)));
 
 /** Rows that count towards progress: not hidden, and not under a hidden heading. */
-const visibleRows = (eng: any) => {
+export const visibleRows = (eng: any) => {
   const hidden = hiddenHeadings(eng.checklist_layout);
   return (eng.working_items || []).filter(
     (w: any) => !w.is_hidden && !hidden.has(w.display_category || w.checklist_item?.phase_category || '')
   );
 };
 
-const statsOf = (rows: any[]) => {
+export const statsOf = (rows: any[]) => {
   const total = rows.length;
   const completedOrPending = rows.filter((w) => isDoneStatus(w.status)).length;
   const inProgress = rows.filter((w) => w.status === 'In Progress').length;

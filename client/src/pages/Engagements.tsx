@@ -257,9 +257,9 @@ export const Engagements: React.FC = () => {
         </div>
       )}
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">
             Audit Engagements
           </h1>
         </div>
@@ -281,7 +281,7 @@ export const Engagements: React.FC = () => {
             className="inline-flex items-center space-x-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-sm transition"
           >
             <Plus className="w-4 h-4" />
-            <span>Launch New Engagement</span>
+            <span>New engagement</span>
           </button>
         )}
       </div>
@@ -294,47 +294,37 @@ export const Engagements: React.FC = () => {
           </div>
         ) : (engagements || []).length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500 text-xs">
-            No engagements active. Click "Launch New Engagement" above.
+            No engagements yet.
           </div>
         ) : (
           (engagements || []).map((eng: any) => (
             <div
               key={eng.engagement_id}
-              className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:border-blue-400 transition flex flex-col md:flex-row md:items-center justify-between gap-6"
+              className="bg-white rounded-xl border border-slate-200 px-5 py-4 hover:border-slate-300 transition flex flex-col md:flex-row md:items-center justify-between gap-5"
             >
               <div className="space-y-2 flex-1">
                 <div className="flex items-center space-x-3">
                   {/* Same logo as the client (Clients page) */}
                   <ClientLogo client={eng.client} size="sm" />
                   <div>
-                    <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-slate-900 text-sm">{eng.client?.client_name}</h3>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                        {eng.audit_type?.audit_name}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      ENG-ID #{eng.engagement_id} • Created by {eng.creator?.name}
-                    </span>
+                    <h2 className="font-semibold text-slate-900 text-[15px] leading-tight">{eng.client?.client_name}</h2>
+                    <p className="text-xs text-slate-500" title={`Created by ${eng.creator?.name || '-'}`}>
+                      {eng.audit_type?.audit_name} · #{eng.engagement_id}
+                    </p>
                   </div>
                 </div>
 
                 {/* Duration & 45-day status */}
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600 pt-1">
                   <span className="flex items-center space-x-1">
                     <Clock className="w-3.5 h-3.5 text-slate-400" />
                     <span>
-                      {new Date(eng.start_date).toLocaleDateString()} &rarr;{' '}
-                      {new Date(eng.end_date).toLocaleDateString()}
+                      {fmtDate(eng.start_date)} – {fmtDate(eng.end_date)} ({eng.durationDays} days)
                     </span>
                   </span>
 
-                  <span className="px-2 py-0.5 rounded font-mono text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
-                    {eng.durationDays} days work window
-                  </span>
-
                   {(eng.period_from || eng.period_to || canCreateEngagement) && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                    <span className="inline-flex items-center gap-1">
                       Period: {eng.period_from || eng.period_to ? `${fmtDate(eng.period_from)} – ${fmtDate(eng.period_to)}` : 'Not set'}
                       {canCreateEngagement && (
                         <button
@@ -346,7 +336,7 @@ export const Engagements: React.FC = () => {
                             setEditPeriodTo(toInput(eng.period_to));
                             setPeriodEng(eng);
                           }}
-                          className="ml-0.5 text-indigo-500 hover:text-indigo-800 cursor-pointer"
+                          className="ml-0.5 p-1 rounded text-slate-400 hover:bg-slate-100 hover:text-blue-700 cursor-pointer"
                         >
                           <PenLine className="w-3 h-3" />
                         </button>
@@ -355,7 +345,7 @@ export const Engagements: React.FC = () => {
                   )}
 
                   {eng.udin && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-800 border border-purple-200 font-mono">
+                    <span className="text-xs">
                       UDIN: {eng.udin}
                     </span>
                   )}
@@ -363,12 +353,12 @@ export const Engagements: React.FC = () => {
 
                 {/* Signing & Archival dates (visible to partners only) */}
                 {eng.can_view_partner_dates && (
-                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                      <PenLine className="w-3 h-3" /> Signing Date: {fmtDate(eng.signing_date)}
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600">
+                    <span>
+                      Signing: {fmtDate(eng.signing_date)}
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
-                      <Archive className="w-3 h-3" /> Archival Date: {fmtDate(eng.archival_date)}
+                    <span>
+                      Archival: {fmtDate(eng.archival_date)}
                     </span>
                     {eng.signing_date && eng.archival_date && (() => {
                       const d = daysBetween(toInput(eng.signing_date), toInput(eng.archival_date));
@@ -392,36 +382,26 @@ export const Engagements: React.FC = () => {
                         setEditBackdateReason('');
                         setDatesEng(eng);
                       }}
-                      className="px-2 py-0.5 rounded border border-emerald-300 text-emerald-700 hover:bg-emerald-50 font-semibold cursor-pointer"
+                      className="font-medium text-blue-700 hover:underline cursor-pointer"
                     >
-                      Set Dates
+                      Set dates
                     </button>
                   </div>
                 )}
 
                 {/* Team Members List */}
-                <div className="flex items-center space-x-2 text-xs text-slate-500">
-                  <Users className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Assigned Team:</span>
-                  <div className="flex items-center space-x-1">
-                    {eng.team_members?.map((tm: any) => (
-                      <span
-                        key={tm.engagement_team_id}
-                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-medium"
-                      >
-                        {tm.user?.name} ({tm.assigned_role})
-                      </span>
-                    ))}
-                  </div>
-                </div>
+                <p className="flex items-start gap-1.5 text-xs text-slate-600">
+                  <Users className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
+                  <span>{(eng.team_members || []).map((tm: any) => `${tm.user?.name} (${tm.assigned_role})`).join(', ') || 'No team'}</span>
+                </p>
               </div>
 
               {/* Progress & Link to Working Papers */}
               <div className="flex flex-col items-end space-y-2 shrink-0">
                 <div className="text-right">
-                  <div className="text-lg font-bold text-slate-900">{eng.stats?.percent || 0}%</div>
-                  <div className="text-[10px] text-slate-400">
-                    {eng.stats?.completedOrPending || 0} / {eng.stats?.total || 49} Procedures Completed / Reviewed
+                  <div className="text-lg font-semibold text-slate-900 tabular-nums">{eng.stats?.percent || 0}%</div>
+                  <div className="text-[12px] text-slate-500">
+                    {eng.stats?.completedOrPending || 0} of {eng.stats?.total || 0} done
                   </div>
                 </div>
 
@@ -437,7 +417,7 @@ export const Engagements: React.FC = () => {
                   className="mt-1 inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition shadow-sm"
                 >
                   <ListChecks className="w-3.5 h-3.5" />
-                  <span>Open Checklist</span>
+                  <span>Open checklist</span>
                   <ArrowRight className="w-3 h-3" />
                 </Link>
               </div>
@@ -461,7 +441,7 @@ export const Engagements: React.FC = () => {
                 <h3 className="text-base font-bold text-slate-900">Launch New Audit Engagement</h3>
               </div>
               {isPartner && (
-                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px] font-bold">
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[11px] font-bold">
                   Signing → Archival: max {MAX_WORKING_DAYS} days
                 </span>
               )}
@@ -502,7 +482,7 @@ export const Engagements: React.FC = () => {
                     ))}
                   </select>
                   {typeEmpty && (
-                    <p className="mt-1 text-[10px] font-semibold text-amber-700">
+                    <p className="mt-1 text-[11px] font-semibold text-amber-700">
                       This framework's checklist library has not been uploaded yet (Settings → Checklist Library).
                     </p>
                   )}
@@ -536,12 +516,12 @@ export const Engagements: React.FC = () => {
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800">Audit Period</span>
-                  {workDays > 0 && <span className="text-[11px] font-semibold text-slate-500">{workDays} days</span>}
+                  {workDays > 0 && <span className="text-[12px] font-semibold text-slate-500">{workDays} days</span>}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Start Date *</label>
+                    <label className="block text-[12px] text-slate-600 mb-1">Start Date *</label>
                     <input
                       type="date"
                       required
@@ -551,7 +531,7 @@ export const Engagements: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Target End Date *</label>
+                    <label className="block text-[12px] text-slate-600 mb-1">Target End Date *</label>
                     <input
                       type="date"
                       required
@@ -570,7 +550,7 @@ export const Engagements: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-emerald-900">
-                      Signing Date & Archival Date <span className="ml-1 text-[10px] font-bold text-emerald-700 uppercase">Partner</span>
+                      Signing Date & Archival Date <span className="ml-1 text-[11px] font-bold text-emerald-700">Partner</span>
                     </span>
                     <span
                       title="Days from the Signing Date to the Archival Date"
@@ -583,7 +563,7 @@ export const Engagements: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] text-slate-600 mb-1">Signing Date</label>
+                      <label className="block text-[12px] text-slate-600 mb-1">Signing Date</label>
                       <input
                         type="date"
                         value={signingDate}
@@ -594,11 +574,11 @@ export const Engagements: React.FC = () => {
                         className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                       {signingDate && signingDate < today && (
-                        <p className="mt-1 text-[10px] font-semibold text-amber-700">Back-dated: a reason is required and is recorded in the audit trail.</p>
+                        <p className="mt-1 text-[11px] font-semibold text-amber-700">Back-dated: a reason is required and is recorded in the audit trail.</p>
                       )}
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-600 mb-1">Archival Date</label>
+                      <label className="block text-[12px] text-slate-600 mb-1">Archival Date</label>
                       <input
                         type="date"
                         value={archivalDate}
@@ -610,7 +590,7 @@ export const Engagements: React.FC = () => {
                   </div>
                   {signingDate && signingDate < today && (
                     <div>
-                      <label className="block text-[11px] text-slate-600 mb-1">Reason for back-dated signing date *</label>
+                      <label className="block text-[12px] text-slate-600 mb-1">Reason for back-dated signing date *</label>
                       <input
                         type="text"
                         value={backdateReason}
@@ -622,14 +602,14 @@ export const Engagements: React.FC = () => {
                     </div>
                   )}
                   {isOver45Days && (
-                    <div className="p-2.5 rounded-lg bg-red-100 border border-red-300 text-red-800 text-[11px] flex items-center gap-2">
+                    <div className="p-2.5 rounded-lg bg-red-100 border border-red-300 text-red-800 text-[12px] flex items-center gap-2">
                       <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
                       <span>
                         Signing to archival is {calculatedDuration} days. Keep it within {MAX_WORKING_DAYS} days.
                       </span>
                     </div>
                   )}
-                  <p className="text-[10px] text-emerald-800">
+                  <p className="text-[11px] text-emerald-800">
                     Archival date is suggested as {MAX_WORKING_DAYS} days after signing; you can change it. Past dates are allowed.
                   </p>
                 </div>
@@ -645,7 +625,7 @@ export const Engagements: React.FC = () => {
                     onChange={(e) => setStaffSearch(e.target.value)}
                     placeholder="Search staff..."
                     aria-label="Search staff"
-                    className="w-40 px-2.5 py-1 border border-slate-300 rounded-lg bg-white text-[11px] focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-40 px-2.5 py-1 border border-slate-300 rounded-lg bg-white text-[12px] focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -654,7 +634,7 @@ export const Engagements: React.FC = () => {
                     { title: 'Reviewed By', ids: reviewerIds, set: setReviewerIds, other: performerIds },
                   ].map(({ title, ids, set, other }) => (
                     <fieldset key={title} className="min-w-0 rounded-lg border border-slate-300 bg-white">
-                      <legend className="ml-2 px-1 text-[10px] text-slate-500 uppercase font-semibold">
+                      <legend className="ml-2 px-1 text-[11px] text-slate-500 font-semibold">
                         {title} ({ids.length} selected)
                       </legend>
                       <div className="max-h-40 overflow-y-auto px-2 pb-2 space-y-0.5">
@@ -667,7 +647,7 @@ export const Engagements: React.FC = () => {
                               <label
                                 key={u.user_id}
                                 title={taken ? `Already selected under the other list` : `${u.name} (${u.role})`}
-                                className={`flex items-center gap-2 px-1.5 py-1 rounded text-[11px] ${
+                                className={`flex items-center gap-2 px-1.5 py-1 rounded text-[12px] ${
                                   taken ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50'
                                 }`}
                               >
@@ -679,17 +659,17 @@ export const Engagements: React.FC = () => {
                                   className="accent-blue-600"
                                 />
                                 <span className="min-w-0 flex-1 font-medium text-slate-800 truncate">{u.name}</span>
-                                <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">{u.role}</span>
+                                <span className="text-[11px] text-slate-400 shrink-0 whitespace-nowrap">{u.role}</span>
                               </label>
                             );
                           })}
-                        {activeStaff.length === 0 && <p className="text-[11px] text-slate-400 p-1">No staff found.</p>}
+                        {activeStaff.length === 0 && <p className="text-[12px] text-slate-400 p-1">No staff found.</p>}
                       </div>
                     </fieldset>
                   ))}
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-500 uppercase">Partner</label>
+                  <label className="block text-[11px] text-slate-500">Partner</label>
                   <select
                     value={partnerId}
                     onChange={(e) => setPartnerId(e.target.value)}
@@ -705,7 +685,7 @@ export const Engagements: React.FC = () => {
                       ))}
                   </select>
                 </div>
-                <p className="text-[10px] text-slate-500">Everyone selected gets an email when the engagement is created.</p>
+                <p className="text-[11px] text-slate-500">Everyone selected gets an email when the engagement is created.</p>
               </div>
 
               </div>
@@ -752,7 +732,7 @@ export const Engagements: React.FC = () => {
             </div>
             {datesError && <div className="p-2.5 rounded bg-red-50 text-red-700 border border-red-200">{datesError}</div>}
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-500">Days from signing to archival</span>
+              <span className="text-[12px] text-slate-500">Days from signing to archival</span>
               <span
                 className={`font-mono text-xs font-bold px-2 py-0.5 rounded ${
                   editWindowDays > MAX_WORKING_DAYS ? 'bg-red-100 text-red-700' : editWindowDays > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
@@ -859,7 +839,7 @@ export const Engagements: React.FC = () => {
                 />
               </div>
             </div>
-            <p className="text-[10px] text-slate-500">Changes are recorded in the audit trail.</p>
+            <p className="text-[11px] text-slate-500">Changes are recorded in the audit trail.</p>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button onClick={() => setPeriodEng(null)} className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 cursor-pointer">
                 Cancel

@@ -5,17 +5,20 @@ import { NavClock } from './NavClock';
 import {
   ChevronDown,
   LogOut,
-  Bell,
+  Menu,
 } from 'lucide-react';
 
-export const Navbar: React.FC = () => {
+export const Navbar: React.FC<{ onMenu: () => void }> = ({ onMenu }) => {
   const { user, logout } = useAuth();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
   return (
-    <header className="h-12 bg-white border-b border-slate-200 sticky top-0 z-30 flex items-center justify-between px-6 shadow-sm">
+    <header className="h-14 shrink-0 bg-white border-b border-slate-200 z-30 flex items-center justify-between px-3 sm:px-4">
       {/* Left: Official Logo */}
-      <div className="flex items-center space-x-4">
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={onMenu} aria-label="Toggle menu" title="Menu" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer">
+          <Menu className="w-5 h-5" />
+        </button>
         <Link to="/dashboard" className="flex items-center hover:opacity-90 transition">
           <img
             src="/logo.png"
@@ -25,16 +28,10 @@ export const Navbar: React.FC = () => {
         </Link>
       </div>
 
-      {/* Right: Clock, Notifications, Profile */}
+      {/* Right: Clock, Profile */}
       <div className="flex items-center space-x-3">
         {/* Live date & time */}
         <NavClock />
-
-        {/* Notification Bell */}
-        <button className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition relative">
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-blue-600"></span>
-        </button>
 
         {/* Profile Menu */}
         <div className="relative">
