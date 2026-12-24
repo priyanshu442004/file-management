@@ -1,16 +1,36 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Upload, Loader2, Scale, CheckCircle2, AlertTriangle, Link2, FileSpreadsheet, Plus, Search } from 'lucide-react';
+import { X, Upload, Loader2, Scale, CheckCircle2, AlertTriangle, Link2, FileSpreadsheet, Plus, Search, Trash2, ArrowLeft, History } from 'lucide-react';
 import api from '../services/api';
-import { parseTrialBalance, formatAmount, ParsedTb } from '../utils/trialBalance';
+import { parseTrialBalance, formatAmount, ParsedTb, TbLine } from '../utils/trialBalance';
+import { ConfirmDialog } from './ContextMenu';
 
 /**
- * Import Trial Balance: pick the file, check which checklist each TB group goes to, import.
+ * Import Trial Balance: choose one that was uploaded before or upload a new file, check which
+ * checklist each TB group goes to, then use it for the engagement.
  * The group's lines then show on that checklist's lead schedule.
  */
 
 type RowOpt = { working_id: number; ref: string; title: string; category: string; hidden: boolean; leads: { sub_id: number; description: string }[] };
 type Suggestion = { group: string; working_id: number | null; score: number | null; remembered: boolean };
+
+type StoredTb = {
+  file_id: number;
+  file_name: string;
+  cur_label: string;
+  prev_label: string;
+  line_count: number;
+  total_cur: number | null;
+  total_prev: number | null;
+  uploaded_at: string;
+  uploaded_by_name: string | null;
+  client_name: string | null;
+  audit_name: string | null;
+  same_client: boolean;
+  in_use: boolean;
+  used_by: { engagement_id: number; client_name: string }[];
+  can_delete: boolean;
+};
 
 export const TrialBalanceImport: React.FC<{
   engagementId: number;
@@ -19,7 +39,13 @@ export const TrialBalanceImport: React.FC<{
   onError: (msg: string) => void;
 }> = ({ engagementId, onClose, onImported, onError }) => {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<{ name: string; file_id?: number } | null>(null);
+  const [stored, setStored] = useState<StoredTb[] | null>(null);
+  const [listError, setListError] = useState(false);
+  const [scope, setScope] = useState<'client' | 'all'>('client');
+  const [find, setFind] = useState('');
+  const [opening, setOpening] = useState<number | null>(null);
+  const [toDelete, setToDelete] = useState<StoredTb | null>(null);
   const [tb, setTb] = useState<ParsedTb | null>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -31,30 +57,82 @@ export const TrialBalanceImport: React.FC<{
   const [saving, setSaving] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
+  const loadList = async () => {
+    setListError(false);
+    try {
+      const list = (await api.get(`/trial-balances?engagement_id=${engagementId}`)).data.data as StoredTb[];
+      setStored(list);
+      if (!list.some((x) => x.same_client)) setScope('all');
+    } catch {
+      setListError(true);
+    }
+  };
+  useEffect(() => {
+    loadList();
+  }, [engagementId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Second step: where each group goes. */
+  const review = async (parsed: ParsedTb, f: { name: string; file_id?: number }) => {
+    const res = (await api.post(`/engagements/${engagementId}/trial-balance/preview`, { groups: parsed.groups.map((g) => g.group) })).data.data;
+    const m: Record<string, number | null> = {};
+    const a: Record<string, 'suggested' | 'remembered' | null> = {};
+    (res.suggestions as Suggestion[]).forEach((s) => {
+      m[s.group] = s.working_id;
+      a[s.group] = s.working_id ? (s.remembered ? 'remembered' : 'suggested') : null;
+    });
+    setRows(res.rows);
+    setPrevious(res.previous);
+    setMap(m);
+    setAuto(a);
+    setFilter('');
+    setTb(parsed);
+    setFile(f);
+  };
   const pick = async (f: File) => {
     setReading(true);
     setReadError(null);
     try {
-      const parsed = await parseTrialBalance(f);
-      const res = (await api.post(`/engagements/${engagementId}/trial-balance/preview`, { groups: parsed.groups.map((g) => g.group) })).data.data;
-      const m: Record<string, number | null> = {};
-      const a: Record<string, 'suggested' | 'remembered' | null> = {};
-      (res.suggestions as Suggestion[]).forEach((s) => {
-        m[s.group] = s.working_id;
-        a[s.group] = s.working_id ? (s.remembered ? 'remembered' : 'suggested') : null;
-      });
-      setRows(res.rows);
-      setPrevious(res.previous);
-      setMap(m);
-      setAuto(a);
-      setTb(parsed);
-      setFile(f);
+      await review(await parseTrialBalance(f), { name: f.name });
     } catch (e: any) {
       setReadError(e?.response?.data?.error || e?.message || 'Could not read that file.');
     } finally {
       setReading(false);
     }
   };
+  const useStored = async (x: StoredTb) => {
+    setOpening(x.file_id);
+    setReadError(null);
+    try {
+      const d = (await api.get(`/trial-balances/${x.file_id}`)).data.data;
+      const lines: TbLine[] = (d.lines as any[]).map((l) => ({ ...l, group: l.group || '' }));
+      const by = new Map<string, { group: string; lines: number; cur: number; prev: number }>();
+      lines.forEach((l) => {
+        const g = by.get(l.group) || { group: l.group, lines: 0, cur: 0, prev: 0 };
+        g.lines += 1;
+        g.cur += l.cur || 0;
+        g.prev += l.prev || 0;
+        by.set(l.group, g);
+      });
+      await review({ cur_label: d.cur_label, prev_label: d.prev_label, lines, groups: [...by.values()] }, { name: d.file_name, file_id: d.file_id });
+    } catch (e: any) {
+      setReadError(e?.response?.data?.error || 'Could not open that trial balance.');
+    } finally {
+      setOpening(null);
+    }
+  };
+  const removeStored = async (x: StoredTb) => {
+    setToDelete(null);
+    try {
+      await api.delete(`/trial-balances/${x.file_id}`);
+      setStored((l) => l && l.filter((y) => y.file_id !== x.file_id));
+    } catch (e: any) {
+      setReadError(e?.response?.data?.error || 'Could not delete that trial balance.');
+    }
+  };
+  const mineCount = (stored || []).filter((x) => x.same_client).length;
+  const listed = (stored || []).filter(
+    (x) => (scope === 'all' || x.same_client) && (!find.trim() || [x.file_name, x.client_name, x.audit_name, x.cur_label, x.prev_label, x.uploaded_by_name].some((v) => v?.toLowerCase().includes(find.trim().toLowerCase())))
+  );
 
   const byId = useMemo(() => new Map(rows.map((r) => [r.working_id, r])), [rows]);
   const categories = useMemo(() => {
@@ -77,14 +155,11 @@ export const TrialBalanceImport: React.FC<{
     try {
       const res = (
         await api.post(`/engagements/${engagementId}/trial-balance`, {
-          file_name: file.name,
-          cur_label: tb.cur_label,
-          prev_label: tb.prev_label,
           mapping: map,
-          lines: tb.lines,
+          ...(file.file_id ? { file_id: file.file_id } : { file_name: file.name, cur_label: tb.cur_label, prev_label: tb.prev_label, lines: tb.lines }),
         })
       ).data.data;
-      onImported(`Trial balance imported: ${res.lines} lines, ${res.linked} linked to checklists.${res.leads_created ? ` ${res.leads_created} lead ${res.leads_created === 1 ? 'schedule' : 'schedules'} created.` : ''}`);
+      onImported(`Trial balance in use: ${res.lines} lines, ${res.linked} linked to checklists.${res.leads_created ? ` ${res.leads_created} lead ${res.leads_created === 1 ? 'schedule' : 'schedules'} created.` : ''}`);
     } catch (e: any) {
       onError(e?.response?.data?.error || 'Could not import the trial balance.');
     } finally {
@@ -95,15 +170,15 @@ export const TrialBalanceImport: React.FC<{
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[1px]" onClick={() => !saving && onClose()} />
-      <div role="dialog" aria-modal="true" aria-label="Import trial balance" className="relative w-full max-w-5xl max-h-[92vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="Import trial balance" className="relative w-full max-w-6xl h-[88vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         <div className="shrink-0 flex items-center gap-3 px-5 py-4 border-b border-slate-200">
-          <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+          <span className="w-9 h-9 rounded-xl bg-sheet-50 text-sheet-600 flex items-center justify-center">
             <Scale className="w-5 h-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-bold text-slate-900">Import trial balance</h2>
+            <h2 className="text-[17px] font-semibold text-slate-900">Import trial balance</h2>
             <p className="text-xs text-slate-500">
-              {tb ? 'Check where each group goes, then import.' : 'Excel or CSV. Figures go to the lead schedule of the matching checklist.'}
+              {tb ? 'Check where each group goes, then use it for this engagement.' : 'Choose one uploaded before, or upload a new file.'}
             </p>
           </div>
           <button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
@@ -112,7 +187,7 @@ export const TrialBalanceImport: React.FC<{
         </div>
 
         {!tb ? (
-          <div className="p-5">
+          <div className="flex min-h-0 flex-1 flex-col p-5">
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -125,34 +200,141 @@ export const TrialBalanceImport: React.FC<{
                 const f = e.dataTransfer.files?.[0];
                 if (f) pick(f);
               }}
-              className={`rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${dragOver ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-slate-50/60'}`}
+              className={`shrink-0 flex flex-wrap items-center gap-4 rounded-2xl border-2 border-dashed px-5 py-4 transition-colors ${dragOver ? 'border-sheet-500 bg-sheet-50' : 'border-slate-300 bg-slate-50'}`}
             >
-              {reading ? (
-                <div className="inline-flex items-center gap-2 text-sm text-slate-600">
-                  <Loader2 className="w-5 h-5 animate-spin text-blue-600" /> Reading the trial balance...
-                </div>
-              ) : (
-                <>
-                  <FileSpreadsheet className="mx-auto w-10 h-10 text-blue-400" />
-                  <p className="mt-3 text-sm font-semibold text-slate-700">Drop the trial balance here, or</p>
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" /> Choose file
-                  </button>
-                  <p className="mt-4 text-[12px] text-slate-500 max-w-md mx-auto">
-                    The file needs a header row with a <strong>Group</strong> column. The <strong>last two columns</strong> are taken as the figures (for example FY 26-27 and FY 25-26).
-                  </p>
-                </>
-              )}
+              <FileSpreadsheet className="h-8 w-8 shrink-0 text-sheet-500" />
+              <div className="min-w-[220px] flex-1">
+                <p className="text-[14px] font-semibold text-slate-900">Upload a new trial balance</p>
+                <p className="mt-0.5 text-[13px] text-slate-600">
+                  Drop an Excel or CSV file here. It needs a header row with a Group column, and the last two columns are read as the figures (for example FY 26-27 and FY 25-26).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={reading}
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-sheet-600 px-4 text-[13px] font-semibold text-white hover:bg-sheet-700 disabled:opacity-70 cursor-pointer"
+              >
+                {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {reading ? 'Reading the file' : 'Choose file'}
+              </button>
             </div>
             {readError && (
               <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-px" /> {readError}
               </div>
             )}
+            <div className="mt-5 flex shrink-0 flex-wrap items-center gap-3">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-slate-900">
+                <History className="h-4 w-4 text-sheet-600" /> Uploaded so far
+              </h3>
+              <div role="tablist" aria-label="Which trial balances" className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+                {(
+                  [
+                    ['client', `This client (${mineCount})`],
+                    ['all', `All clients (${stored?.length || 0})`],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === k}
+                    onClick={() => setScope(k)}
+                    className={`h-8 rounded-[10px] px-3 text-[13px] font-medium transition-colors cursor-pointer ${scope === k ? 'bg-white text-sheet-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative ml-auto w-full sm:w-64">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search file, client or year" aria-label="Search trial balances" className="h-9 w-full rounded-xl border border-slate-300 pl-9 pr-3 text-[13px] focus:border-sheet-500 focus:outline-none focus:ring-2 focus:ring-sheet-100" />
+              </div>
+            </div>
+            <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
+              {listError ? (
+                <div className="py-14 text-center text-[14px] text-slate-600">
+                  The list could not be loaded.{' '}
+                  <button type="button" onClick={loadList} className="font-semibold text-sheet-700 hover:underline cursor-pointer">
+                    Try again
+                  </button>
+                </div>
+              ) : !stored ? (
+                <div className="flex items-center justify-center gap-2 py-14 text-[14px] text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Loading
+                </div>
+              ) : !listed.length ? (
+                <div className="py-14 text-center text-[14px] text-slate-600">{stored.length && (find || scope === 'client') ? 'No trial balance matches here. Try All clients or another search.' : 'No trial balance has been uploaded yet.'}</div>
+              ) : (
+                <ul className="grid gap-3 md:grid-cols-2">
+                  {listed.map((x) => (
+                    <li key={x.file_id} className={`flex flex-col rounded-2xl border p-4 transition-colors ${x.in_use ? 'border-sheet-400 bg-sheet-50' : 'border-slate-200 hover:border-sheet-300'}`}>
+                      <div className="flex items-start gap-3">
+                        <FileSpreadsheet className="mt-0.5 h-5 w-5 shrink-0 text-sheet-600" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[14px] font-semibold text-slate-900" title={x.file_name}>
+                            {x.file_name}
+                          </div>
+                          <div className="truncate text-[13px] text-slate-600" title={[x.client_name, x.audit_name].filter(Boolean).join(' · ')}>
+                            {[x.client_name, x.audit_name].filter(Boolean).join(' · ') || 'Client no longer exists'}
+                          </div>
+                        </div>
+                        {x.in_use && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sheet-600 px-2.5 py-1 text-[12px] font-semibold text-white">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> In use
+                          </span>
+                        )}
+                      </div>
+                      <dl className="mt-3 grid grid-cols-3 gap-2 text-[13px]">
+                        {[
+                          ['Ledgers', x.line_count.toLocaleString('en-IN')],
+                          [x.cur_label, formatAmount(x.total_cur) || '0'],
+                          [x.prev_label, formatAmount(x.total_prev) || '0'],
+                        ].map(([k, v], i) => (
+                          <div key={i} className="min-w-0">
+                            <dt className="truncate text-[12px] text-slate-500" title={k}>
+                              {k}
+                            </dt>
+                            <dd className="truncate font-medium tabular-nums text-slate-800" title={v}>
+                              {v}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <div className="mt-3 flex items-center gap-2 border-t border-slate-200 pt-3">
+                        <div className="min-w-0 flex-1 text-[12px] text-slate-500">
+                          {new Date(x.uploaded_at).toLocaleDateString('en-IN', { dateStyle: 'medium' })}
+                          {x.uploaded_by_name && ` by ${x.uploaded_by_name}`}
+                          {x.used_by.length > 0 && <div>{x.used_by.length === 1 ? 'Used in 1 engagement' : `Used in ${x.used_by.length} engagements`}</div>}
+                        </div>
+                        {x.can_delete && !x.used_by.length && (
+                          <button type="button" onClick={() => setToDelete(x)} aria-label={`Delete ${x.file_name}`} title="Delete from the list" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer">
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={opening !== null || reading}
+                          onClick={() => useStored(x)}
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[13px] font-semibold disabled:opacity-60 cursor-pointer ${x.in_use ? 'border border-sheet-300 bg-white text-sheet-700 hover:bg-sheet-50' : 'bg-sheet-600 text-white hover:bg-sheet-700'}`}
+                        >
+                          {opening === x.file_id && <Loader2 className="h-3.5 w-3.5 animate-spin" />} {x.in_use ? 'Review links' : 'Use this'}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <ConfirmDialog
+              open={!!toDelete}
+              title="Delete this trial balance?"
+              message={toDelete ? `“${toDelete.file_name}” will be removed from the list for everyone. This cannot be undone.` : ''}
+              confirmLabel="Delete"
+              danger
+              onCancel={() => setToDelete(null)}
+              onConfirm={() => toDelete && removeStored(toDelete)}
+            />
             <input
               ref={fileRef}
               type="file"
@@ -169,7 +351,7 @@ export const TrialBalanceImport: React.FC<{
           <>
             <div className="shrink-0 px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 bg-slate-50 border-b border-slate-200 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> {file?.name}
+                <FileSpreadsheet className="w-4 h-4 text-sheet-600" /> {file?.name}
               </span>
               <span className="text-slate-500">
                 {tb.lines.length} lines · {groups.length} groups · figures: <strong>{tb.cur_label}</strong> and <strong>{tb.prev_label}</strong>
@@ -177,8 +359,8 @@ export const TrialBalanceImport: React.FC<{
               <span className={`inline-flex items-center gap-1 font-semibold ${linked === groups.length ? 'text-emerald-700' : 'text-amber-700'}`}>
                 <Link2 className="w-3.5 h-3.5" /> {linked} of {groups.length} groups linked ({linkedLines} lines)
               </span>
-              <button type="button" onClick={() => { setTb(null); setFile(null); }} className="ml-auto text-blue-700 font-semibold hover:underline cursor-pointer">
-                Choose another file
+              <button type="button" onClick={() => { setTb(null); setFile(null); }} className="ml-auto inline-flex items-center gap-1 text-sheet-700 font-semibold hover:underline cursor-pointer">
+                <ArrowLeft className="h-3.5 w-3.5" /> Choose another
               </button>
             </div>
             {previous && (
@@ -283,9 +465,9 @@ export const TrialBalanceImport: React.FC<{
                   type="button"
                   onClick={doImport}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sheet-600 text-white text-xs font-bold hover:bg-sheet-700 disabled:opacity-60 cursor-pointer"
                 >
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import {tb.lines.length} lines
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Use this trial balance
                 </button>
               </div>
             </div>

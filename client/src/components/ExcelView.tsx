@@ -34,6 +34,10 @@ type Props = {
   /** trial balance figures for a lead schedule the app builds itself (no file in the library) */
   lead?: LeadInfo | null;
   canReview?: boolean;
+  /** statutory engagements: blue (#0070C0) screens, no Excel download */
+  statutory?: boolean;
+  /** only to look at: the copy kept from before a checklist became tables */
+  readOnly?: boolean;
   /** shown as the main title (the client); the workbook name goes underneath */
   clientName?: string;
   /** an empty workbook can become a Word document: the parent converts the point */
@@ -504,7 +508,7 @@ const saveBlob = (blob: Blob, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 
-const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
+const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, readOnly, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
   const [key, setKey] = useState(0);
@@ -760,7 +764,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (!saving && sheets) save();
+        if (!saving && sheets && !readOnly) save();
       }
     };
     document.addEventListener('keydown', onKey);
@@ -803,7 +807,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
   const showWord = () => {
     const now = currentSheets();
     // An empty workbook becomes an editable Word document; one with data is shown read-only
-    if (onSwitchToWord && !sheetsHaveContent(now)) {
+    if (onSwitchToWord && !readOnly && !sheetsHaveContent(now)) {
       onSwitchToWord();
       return;
     }
@@ -820,7 +824,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
   };
 
   const leave = () => {
-    if (dirty && !sameAsBaseline()) setConfirmClose('close');
+    if (dirty && !readOnly && !sameAsBaseline()) setConfirmClose('close');
     else onClose();
   };
 
@@ -828,10 +832,10 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[90] bg-white flex flex-col overflow-hidden">
       {/* Title bar */}
       <div
-        className={`shrink-0 flex items-center gap-3 px-3 sm:px-4 py-2 text-white ${docSheets !== null ? '' : 'bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900'}`}
+        className={`shrink-0 flex items-center gap-3 px-3 sm:px-4 py-2 text-white ${docSheets !== null ? '' : statutory ? 'bg-sheet-600' : 'bg-gradient-to-r from-emerald-800 via-emerald-900 to-slate-900'}`}
         style={docSheets !== null ? { background: WORD_BLUE } : undefined}
       >
-        {docSheets !== null ? <FileText className="w-5 h-5 text-blue-100 shrink-0" /> : <FileSpreadsheet className="w-5 h-5 text-emerald-300 shrink-0" />}
+        {docSheets !== null ? <FileText className="w-5 h-5 text-blue-100 shrink-0" /> : <FileSpreadsheet className="w-5 h-5 text-white/80 shrink-0" />}
         <div className="min-w-0 flex-1">
           {clientName && (
             <h3 className="text-[15px] font-bold leading-tight truncate" title={clientName}>
@@ -841,8 +845,10 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
           <h4 className={`${clientName ? 'text-[11px] font-semibold text-white/85' : 'text-sm font-bold'} truncate`} title={title}>
             {title}
           </h4>
-          <p className={`text-[10px] truncate ${docSheets !== null ? 'text-blue-100/80' : 'text-emerald-100/80'}`}>
-            {source === 'saved'
+          <p className={`text-[10px] truncate text-white/80`}>
+            {readOnly
+              ? `Earlier Excel copy, read only${savedAt ? ` · last saved ${new Date(savedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`
+              : source === 'saved'
               ? `Saved copy${savedAt ? ` · last saved ${new Date(savedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`
               : source === 'template'
               ? file
@@ -873,7 +879,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
             role="tab"
             aria-selected={docSheets === null}
             onClick={() => setDocSheets(null)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer ${docSheets === null ? 'bg-white text-emerald-800 shadow-sm' : 'text-white/80 hover:text-white'}`}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer ${docSheets === null ? (statutory ? 'bg-white text-sheet-700 shadow-sm' : 'bg-white text-emerald-800 shadow-sm') : 'text-white/80 hover:text-white'}`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Excel view
           </button>
@@ -890,6 +896,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
             if (f) importFile(f);
           }}
         />
+        {!readOnly && (
         <button
           type="button"
           disabled={!sheets || importing || docSheets !== null}
@@ -899,7 +906,10 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
         >
           {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import
         </button>
+        )}
 
+        {/* Statutory workbooks are not downloaded as Excel; the Word view still can be */}
+        {(!statutory || docSheets !== null) && (
         <div className="relative">
           <button
             type="button"
@@ -913,17 +923,19 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
             <>
               <div className="fixed inset-0 z-10" onClick={() => setDlOpen(false)} />
               <div className="absolute right-0 mt-1 z-20 w-64 bg-white text-slate-700 rounded-xl border border-slate-200 shadow-xl p-1.5 text-xs">
+                {!statutory && (
                 <button type="button" onClick={downloadXlsx} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
                   <div className="font-semibold">Current workbook (.xlsx)</div>
                   <div className="text-[10px] text-slate-500">Everything on screen, including unsaved edits</div>
                 </button>
+                )}
                 {docSheets !== null && (
                   <button type="button" onClick={downloadWord} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 cursor-pointer">
                     <div className="font-semibold">Word document (.docx)</div>
                     <div className="text-[10px] text-slate-500">The document view, as a Word file</div>
                   </button>
                 )}
-                {(sub.template || file) && (
+                {!statutory && (sub.template || file) && (
                   <button type="button" onClick={downloadOriginal} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
                     <div className="font-semibold truncate">{file ? 'Original file (as uploaded)' : 'Original template'}</div>
                     <div className="text-[10px] text-slate-500 truncate">{file ? file.file_name : sub.template.name}</div>
@@ -933,7 +945,8 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
             </>
           )}
         </div>
-        {source === 'saved' && (sub.template || file) && (
+        )}
+        {!readOnly && source === 'saved' && (sub.template || file) && (
           <button
             type="button"
             title={`Replace the saved copy with the original ${file ? 'file' : 'template'} (takes effect when you save)`}
@@ -943,15 +956,17 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
             <RotateCcw className="w-3.5 h-3.5" /> {file ? 'Original' : 'Template'}
           </button>
         )}
+        {!readOnly && (
         <button
           type="button"
           disabled={!sheets || saving}
           onClick={save}
           title="Save (Ctrl + S)"
-          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white text-xs font-bold disabled:opacity-50 cursor-pointer shadow-sm ${docSheets !== null ? 'text-[#2b579a] hover:bg-blue-50' : 'text-emerald-800 hover:bg-emerald-50'}`}
+          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-white text-xs font-bold disabled:opacity-50 cursor-pointer shadow-sm ${docSheets !== null ? 'text-[#2b579a] hover:bg-blue-50' : statutory ? 'text-sheet-700 hover:bg-sheet-50' : 'text-emerald-800 hover:bg-emerald-50'}`}
         >
           {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Save
         </button>
+        )}
         <button type="button" onClick={() => leave()} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">
           <X className="w-4 h-4" />
         </button>
@@ -987,6 +1002,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, clientName, o
                 ref={ref}
                 data={sheets}
                 lang="en"
+                allowEdit={!readOnly}
                 onChange={() => {
                   // The grid reports a change while it lays itself out; only count real edits,
                   // and only while the content differs from what was opened or last saved

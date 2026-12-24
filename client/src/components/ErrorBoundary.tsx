@@ -21,11 +21,20 @@ export const isChunkLoadError = (err: any): boolean => {
   );
 };
 
+let reloading = false;
+/** True while the page is on its way out: nothing should report an error any more. */
+export const isReloading = () => reloading;
+
 /** Reloads the page once per minute at most (never loops if the files really are missing). */
 export const reloadForNewVersion = (): boolean => {
-  const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
-  if (Date.now() - last < 60_000) return false;
-  sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  try {
+    const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
+    if (Date.now() - last < 60_000) return false;
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  } catch {
+    return false; // storage is blocked: reloading could loop, so the message is shown instead
+  }
+  reloading = true;
   window.location.reload();
   return true;
 };
@@ -54,6 +63,12 @@ export class ErrorBoundary extends React.Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     const update = isChunkLoadError(error);
+    if (update && isReloading())
+      return (
+        <div className={`${this.props.fullScreen ? 'min-h-screen' : 'py-20'} flex items-center justify-center gap-2 p-6 text-sm text-slate-500`}>
+          <span className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /> Updating to the latest version
+        </div>
+      );
     return (
       <div className={`${this.props.fullScreen ? 'min-h-screen' : 'py-20'} flex items-center justify-center p-6`}>
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-center space-y-3">

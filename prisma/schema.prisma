@@ -253,6 +253,11 @@ model AuditActivityLog {
   entity_id   Int
   details     String?
   timestamp   DateTime @default(now())
+  ip_address      String?
+  location        String?
+  location_source String? // 'device' (shared by the browser) or 'ip' (approximate)
+  latitude        Float?
+  longitude       Float?
   actor       User     @relation(fields: [actor_id], references: [user_id])
 
   @@map("audit_activity_logs")
@@ -477,6 +482,7 @@ model ChecklistTable {
   name       String
   intro      Json                @default("[]") // guidance lines shown above the table
   columns    Json                @default("[]") // [{ key, ref, label, help, group, subgroup, lead, kind, choices }]
+  meta       Json                @default("{}") // { lead: true, imported_at }: figures kept up to date from the trial balance
   created_at DateTime            @default(now())
   sub_item   SubChecklistItem    @relation(fields: [sub_id], references: [sub_id], onDelete: Cascade)
   rows       ChecklistTableRow[]
@@ -510,9 +516,30 @@ model TrialBalanceImport {
   mapping       Json            @default("{}") // { [group]: working_id | null }
   imported_by   Int?
   imported_at   DateTime        @default(now())
+  file_id       Int? // trial_balance_files row in use
   engagement    AuditEngagement @relation(fields: [engagement_id], references: [engagement_id], onDelete: Cascade)
 
   @@map("trial_balance_imports")
+}
+
+// Every trial balance uploaded so far; an engagement can use any of them again
+model TrialBalanceFile {
+  file_id       Int      @id @default(autoincrement())
+  engagement_id Int? // where it was uploaded
+  client_id     Int?
+  file_name     String
+  cur_label     String
+  prev_label    String
+  lines         Json     @default("[]") // [{ gl_code, gl_description, sch, group, sub_group, cur, prev }]
+  line_count    Int      @default(0)
+  total_cur     Float?
+  total_prev    Float?
+  checksum      String
+  uploaded_by   Int?
+  uploaded_at   DateTime @default(now())
+
+  @@index([client_id])
+  @@map("trial_balance_files")
 }
 
 model TrialBalanceLine {

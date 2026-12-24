@@ -4,6 +4,43 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // The page must never stay white. If one of the app's own files cannot be loaded (an old copy of
+      // this page after an update, a dropped connection), load the page again once, then offer a button.
+      (function () {
+        var KEY = 'auditflow_boot_reload_at';
+        function store(v) { try { if (v === undefined) return Number(sessionStorage.getItem(KEY) || 0); sessionStorage.setItem(KEY, v); } catch (e) { return Date.now(); } }
+        function show(text) {
+          var m = document.getElementById('boot-text'), b = document.getElementById('boot-reload');
+          if (m) m.textContent = text;
+          if (b) b.style.display = 'inline-block';
+        }
+        window.__bootReload = function () {
+          var u = new URL(window.location.href);
+          u.searchParams.set('_v', Date.now().toString(36));
+          window.location.replace(u.toString());
+        };
+        function failed() {
+          if (window.__appStarted) return;
+          var last = store();
+          if (Date.now() - last > 60000) { store(String(Date.now())); if (Date.now() - store() < 60000) return window.__bootReload(); }
+          show('The app could not be loaded. Check the internet connection and reload.');
+        }
+        window.addEventListener('error', function (e) {
+          var t = e.target, src = t && (t.src || t.href);
+          if (src && /\/(assets|src)\//.test(src) && /^(SCRIPT|LINK)$/.test(t.tagName)) setTimeout(failed, 0);
+        }, true);
+        setTimeout(function () { if (!window.__appStarted) show('This is taking longer than usual.'); }, 15000);
+      })();
+    </script>
+    <style>
+      #boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #f8fafc; font-family: Inter, 'Segoe UI', system-ui, sans-serif; color: #475569; font-size: 14px; text-align: center; padding: 24px; box-sizing: border-box; }
+      #boot img { height: 56px; width: auto; }
+      #boot .bar { width: 160px; height: 4px; border-radius: 4px; background: #e2e8f0; overflow: hidden; }
+      #boot .bar i { display: block; width: 45%; height: 100%; border-radius: 4px; background: #0070c0; animation: boot 1.1s ease-in-out infinite; }
+      #boot button { display: none; border: 0; border-radius: 10px; background: #0070c0; color: #fff; font: 600 14px Inter, 'Segoe UI', sans-serif; padding: 10px 20px; cursor: pointer; }
+      @keyframes boot { 0% { transform: translateX(-110%); } 100% { transform: translateX(240%); } }
+    </style>
     <title>Agarwal & Saxena - Chartered Accountants</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +49,15 @@
     <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased font-sans">
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot">
+        <img src="/logo.png" alt="Agarwal &amp; Saxena" />
+        <div class="bar"><i></i></div>
+        <div id="boot-text">Loading</div>
+        <button id="boot-reload" type="button" onclick="window.__bootReload()">Reload</button>
+      </div>
+      <noscript>This app needs JavaScript to run.</noscript>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

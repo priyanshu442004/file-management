@@ -381,8 +381,9 @@ export const listSectionDocs = async (req: AuthenticatedRequest, res: Response):
 // GET /sub-items/:subId/workbook  -> saved copy (gzip JSON) or 204 when it still uses the template
 export const getWorkbook = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
+    // A table keeps the workbook the team had saved before: it can still be opened (read only)
     const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: parseInt(req.params.subId, 10) } });
-    if (!sub || sub.item_kind !== 'excel') {
+    if (!sub || !['excel', 'table'].includes(sub.item_kind)) {
       res.status(404).json({ error: 'Workbook not found.' });
       return;
     }

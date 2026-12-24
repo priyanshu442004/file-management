@@ -10,6 +10,7 @@ import { ensureSchema } from './lib/schema-guard';
 import { UPLOAD_DIR, IS_SERVERLESS, readUploadedFile } from './middleware/upload';
 import { SPACES_ENABLED } from './lib/storage';
 import { prisma } from './lib/prisma';
+import { requestContext } from './lib/request-context';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -42,6 +43,9 @@ const limiter = rateLimit({
 app.use('/api', limiter);
 // Password guessing: 30 failed login attempts per 15 minutes per IP (successful sign-ins are not counted)
 app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 30, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false }));
+
+// Who is asking and from where (audit trail)
+app.use(requestContext);
 
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
@@ -96,18 +100,40 @@ const clientDistCandidates = [
   path.resolve(__dirname, '../../../../client/dist'),
 ];
 const clientDistPath = clientDistCandidates.find((p) => fs.existsSync(p)) || clientDistCandidates[0];
-// Hashed build assets never change: let the browser keep them for a year. index.html is always
-// revalidated so a new deploy is picked up straight away.
+// Hashed build assets never change: let the browser keep them for a year.
+//
+// index.html is always sent in full. It used to carry an ETag made of its size and modification
+// time, and the hosting platform gives every file of every build the same 1980 timestamp: a new
+// index.html (same size, new file names inside) looked unchanged, browsers kept the old one, its
+// scripts no longer existed, and the screen stayed white until a hard reload.
+const indexPath = path.join(clientDistPath, 'index.html');
+let indexHtml: string | null = null;
+const sendIndex = (_req: express.Request, res: express.Response) => {
+  if (indexHtml === null || process.env.NODE_ENV !== 'production') indexHtml = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf8') : null;
+  if (indexHtml === null) {
+    res.status(200).send('AuditFlow Server is running. Client build in progress.');
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(indexHtml),
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+  });
+  res.end(indexHtml);
+};
+app.get(['/', '/index.html'], sendIndex);
 app.use(
   '/assets',
-  express.static(path.join(clientDistPath, 'assets'), { immutable: true, maxAge: '365d', fallthrough: false })
+  express.static(path.join(clientDistPath, 'assets'), { immutable: true, maxAge: '365d' }),
+  // A file of an earlier version: say so plainly, and never let the answer be cached
+  (_req, res) => {
+    res.set('Cache-Control', 'no-store').status(404).type('text/plain').send('This file belongs to an earlier version of the app.');
+  }
 );
 app.use(
   express.static(clientDistPath, {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
-      else res.setHeader('Cache-Control', 'public, max-age=86400');
-    },
+    index: false,
+    setHeaders: (res) => res.setHeader('Cache-Control', 'public, max-age=86400'),
   })
 );
 
@@ -115,13 +141,7 @@ app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
     return next();
   }
-  const indexPath = path.join(clientDistPath, 'index.html');
-  if (fs.existsSync(indexPath)) {
-    res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(indexPath);
-  } else {
-    res.status(200).send('AuditFlow Server is running. Client build in progress.');
-  }
+  sendIndex(req, res);
 });
 
 // Central error handler

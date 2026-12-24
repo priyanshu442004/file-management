@@ -19,7 +19,7 @@ import { head as blobHead, get as blobGet } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { persistUploadedFile, readUploadedFile, removeUploadedFile } from '../middleware/upload';
 import { SPACES_ENABLED, presignUpload, headObject, getObject, storeDelete } from '../lib/storage';
-import { ensureChecklistTables, isRetiredTable, resolveTableCell } from './checklist-tables.controller';
+import { convertInBackground, isRetiredTable, opensAsTable, resolveTableCell, syncLeadTable } from './checklist-tables.controller';
 import { ensureLeadSchedule } from './trial-balance.controller';
 
 const IS_VERCEL_RUNTIME = Boolean(process.env.VERCEL);
@@ -304,7 +304,6 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
     }
 
     await ensureSubItems(workingId);
-    await ensureChecklistTables(workingId).catch(() => undefined);
     await ensureLeadSchedule(workingId, req.user?.user_id).catch(() => false);
 
     const item = await prisma.workingItem.findUnique({
@@ -330,6 +329,14 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
       res.status(404).json({ error: 'Checklist not found.' });
       return;
     }
+    // The lead schedule the app adds from the trial balance is a table as well
+    if (isStatutoryType(item.engagement.audit_type.audit_name)) {
+      for (const s of item.sub_items.filter((x) => x.item_kind === 'excel' && !x.template_id && /^Lead Schedule - /.test(x.description))) {
+        await syncLeadTable(s.sub_id).catch(() => undefined);
+        const now = await prisma.subChecklistItem.findUnique({ where: { sub_id: s.sub_id }, select: { item_kind: true } });
+        if (now) s.item_kind = now.item_kind;
+      }
+    }
 
     const templates = await prisma.checklistFile.findMany({
       where: { checklist_item_id: item.checklist_item_id },
@@ -353,13 +360,19 @@ export const getWorkingItemDetail = async (req: AuthenticatedRequest, res: Respo
         tableInfo.set(t.sub_id, cur);
       });
     }
+    // Statutory workbooks open as tables; the ones not converted yet are prepared behind the screen
+    const statutory = isStatutoryType(item.engagement.audit_type.audit_name);
+    const waiting = item.sub_items.filter((s) => opensAsTable(s, statutory)).map((s) => s.sub_id);
+    if (waiting.length) convertInBackground(waiting);
     const sub_items = item.sub_items.map((s) => {
       const t = s.template_id ? byId.get(s.template_id) : undefined;
+      const table = s.item_kind === 'table' || opensAsTable(s, statutory);
       return {
         ...s,
+        item_kind: table ? 'table' : s.item_kind,
         has_workbook: !!s.workbook_key,
         doc_count: s.item_kind === 'folder' && s.template_id ? docsIn.get(s.template_id) || 0 : 0,
-        table_info: s.item_kind === 'table' ? tableInfo.get(s.sub_id) || { pages: 0, entries: 0 } : null,
+        table_info: table ? tableInfo.get(s.sub_id) || null : null,
         template:
           t && t.kind === 'excel'
             ? { file_id: t.file_id, name: t.name, file_size: t.file_size, has_view: !!t.view_key }

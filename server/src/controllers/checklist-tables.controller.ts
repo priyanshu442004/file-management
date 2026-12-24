@@ -3,26 +3,25 @@ import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { storeGet, storePut, storeDelete, streamToBuffer } from '../lib/storage';
 import { removeUploadedFile } from '../middleware/upload';
-import { workbookToTables } from '../lib/checklist-tables';
+import { guidesFirst, workbookTables } from '../lib/workbook-tables';
+import { inputsFromWorkbook, leadCells, leadColumns, LEAD_SHEET } from '../lib/lead-table';
+import { isLeadSchedule, pickLeadSchedule } from '../lib/trial-balance';
 import { canRemove, canEditPredefined, REVIEWED_STATUS, MODIFIED_SINCE_REVIEWED } from '../../../shared/types';
-import { recomputeParentStatus } from './sub-checklist.controller';
+import { isStatutoryType, recomputeParentStatus } from './sub-checklist.controller';
 
 /**
- * Checklist tables (client feedback, 16 Dec 2026).
+ * Checklist tables (client feedback, 16 and 24 Dec 2026).
  *
- * For the Analytx4t statutory engagement, the two Excel questionnaires of "Acceptance of Audit"
- * (A2 Client Acceptance-Continuance checklist and A9.01 Declaration of Independence) are filled in
- * as tables: every numbered point of a sheet is a column, every entry the team adds is a row, and
- * every cell can carry its own files. Each visible sheet is one table (one page in the app).
- *
- * The conversion happens once, the first time the checklist is opened, and only for those two
- * workbooks of that client. Every other Excel point keeps working as a workbook.
+ * In statutory engagements every library workbook is filled in as tables instead of a spreadsheet:
+ * each visible sheet is a page, each heading or numbered point a field, each line an entry, and
+ * every cell can carry its own files. The conversion happens once per engagement, the first time
+ * the checklist is opened, and takes over whatever the team had already typed in the workbook (the
+ * saved workbook itself is kept).
  */
 
-const TABLE_CLIENT = /analytx/i;
-const TABLE_TEMPLATES = [/^A2\s*Client Acceptance/i, /^A9\.01\b/i];
 const MAX_CELL_TEXT = 5000;
 const MAX_EXTRA_VALUES = 20;
+const MAX_ROWS_AT_ONCE = 600;
 /** The firm does not use the "Prospective Clients" page: it is not shown (anything stored in it is kept). */
 export const isRetiredTable = (name: string) => /^\s*prospective\s+client/i.test(name);
 
@@ -58,60 +57,153 @@ const readTemplate = async (fileId: number): Promise<Buffer | null> => {
   return obj ? streamToBuffer(obj.stream as any) : null;
 };
 
-/**
- * Turns the two Acceptance workbooks of an Analytx4t statutory checklist row into tables (once).
- * Fail-safe: if the library file cannot be read the point simply stays an Excel workbook.
- */
-export const ensureChecklistTables = async (workingId: number): Promise<void> => {
-  const wi = await prisma.workingItem.findUnique({
-    where: { working_id: workingId },
-    select: {
-      engagement_id: true,
-      checklist_item: { select: { phase_category: true } },
-      engagement: { select: { client: { select: { client_name: true } }, audit_type: { select: { audit_name: true } } } },
-      sub_items: { select: { sub_id: true, item_kind: true, template_id: true, description: true } },
-    },
-  });
-  if (!wi || !TABLE_CLIENT.test(wi.engagement.client.client_name) || !/statutory/i.test(wi.engagement.audit_type.audit_name)) return;
+/** Excel points of a statutory engagement that open as tables: they come from a library workbook. */
+export const opensAsTable = (sub: { item_kind: string; template_id: number | null }, statutory: boolean) =>
+  statutory && sub.item_kind === 'excel' && !!sub.template_id;
 
-  // A single-workbook checklist row (the row opens straight into its workbook) ...
-  if (wi.sub_items.length !== 1) return;
-  const targets = wi.sub_items.filter((s) => s.item_kind === 'excel' && s.template_id && TABLE_TEMPLATES.some((re) => re.test(s.description)));
-  if (!targets.length) return;
-  // ... under a heading of exactly two rows (Section A, Acceptance of Audit)
-  const siblings = await prisma.workingItem.count({
-    where: { engagement_id: wi.engagement_id, checklist_item: { phase_category: wi.checklist_item.phase_category } },
-  });
-  if (siblings !== 2) return;
-
-  for (const sub of targets) {
-    try {
-      const buf = await readTemplate(sub.template_id!);
-      if (!buf) continue;
-      const defs = (await workbookToTables(buf)).filter((d) => !isRetiredTable(d.name));
-      if (!defs.some((d) => d.columns.length > 0)) continue;
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918274000000 + sub.sub_id);
-        const fresh = await tx.subChecklistItem.findUnique({ where: { sub_id: sub.sub_id }, select: { item_kind: true } });
-        if (fresh?.item_kind !== 'excel') return;
-        await tx.checklistTable.deleteMany({ where: { sub_id: sub.sub_id } });
-        for (const [i, d] of defs.entries()) {
-          await tx.checklistTable.create({
-            data: { sub_id: sub.sub_id, sort: i + 1, name: d.name, intro: d.intro as any, columns: d.columns as any },
-          });
-        }
-        await tx.subChecklistItem.update({ where: { sub_id: sub.sub_id }, data: { item_kind: 'table' } });
-      });
-    } catch (e: any) {
-      console.warn(`[tables] could not convert sub item ${sub.sub_id}: ${e?.message || e}`);
+/** Turns one library workbook into tables. False when the file cannot be read (it stays a workbook). */
+const running = new Map<number, Promise<boolean>>();
+export const convertToTables = (subId: number): Promise<boolean> => {
+  if (!running.has(subId)) running.set(subId, convertOne(subId).finally(() => running.delete(subId)));
+  return running.get(subId)!;
+};
+const convertOne = async (subId: number): Promise<boolean> => {
+  const sub = await prisma.subChecklistItem.findUnique({ where: { sub_id: subId }, select: { item_kind: true, template_id: true, workbook_key: true, workbook_updated_by: true } });
+  if (!sub) return false;
+  if (sub.item_kind === 'table') return true;
+  if (sub.item_kind !== 'excel' || !sub.template_id) return false;
+  try {
+    const buf = await readTemplate(sub.template_id);
+    if (!buf) return false;
+    let saved: Buffer | null = null;
+    if (sub.workbook_key) {
+      const obj = await storeGet(sub.workbook_key);
+      if (!obj) return false; // the team's copy cannot be read now: leave the point as it is
+      saved = await streamToBuffer(obj.stream as any);
     }
+    const defs = await workbookTables(buf, saved);
+    if (!defs.length) return false;
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918274000000 + subId);
+        const fresh = await tx.subChecklistItem.findUnique({ where: { sub_id: subId }, select: { item_kind: true } });
+        if (fresh?.item_kind !== 'excel') return;
+        await tx.checklistTable.deleteMany({ where: { sub_id: subId } });
+        // In a few large statements: the biggest workbook has 80 pages and 7,000 lines
+        const made = await tx.checklistTable.createManyAndReturn({
+          data: defs.map((d, i) => ({ sub_id: subId, sort: i + 1, name: d.name, intro: d.intro as any, columns: d.columns as any })),
+          select: { table_id: true, sort: true },
+        });
+        const idAt = new Map(made.map((m) => [m.sort, m.table_id]));
+        const by = saved ? sub.workbook_updated_by : null;
+        const rows = defs.flatMap((d, i) => (d.rows || []).map((cells, j) => ({ table_id: idAt.get(i + 1)!, sort: (j + 1) * 1024, cells: cells as any, created_by: by, updated_by: by })));
+        for (let i = 0; i < rows.length; i += 2000) await tx.checklistTableRow.createMany({ data: rows.slice(i, i + 2000) });
+        await tx.subChecklistItem.update({ where: { sub_id: subId }, data: { item_kind: 'table' } });
+      },
+      { timeout: 60000, maxWait: 20000 }
+    );
+    return true;
+  } catch (e: any) {
+    console.warn(`[tables] could not convert sub item ${subId}: ${e?.message || e}`);
+    return false;
   }
+};
+
+// Workbooks of an opened checklist are converted one after the other, behind the screen, so the
+// first click on any of them is quick. A click on one that is still waiting converts it right away.
+let queue: Promise<unknown> = Promise.resolve();
+const queued = new Set<number>();
+export const convertInBackground = (subIds: number[]) => {
+  for (const id of subIds) {
+    if (queued.has(id)) continue;
+    queued.add(id);
+    queue = queue.then(() => new Promise((r) => setTimeout(r, 50))).then(() => convertToTables(id)).catch(() => undefined).finally(() => queued.delete(id));
+  }
+};
+
+/**
+ * Keeps the trial balance page of a lead schedule in step with the trial balance in use. What the
+ * team typed beside a ledger (adjustments, references, remarks, files) stays with that ledger.
+ */
+export const syncLeadTable = async (subId: number): Promise<void> => {
+  const sub = await prisma.subChecklistItem.findUnique({
+    where: { sub_id: subId },
+    select: { working_id: true, item_kind: true, description: true, template_id: true, workbook_key: true, working_item: { select: { engagement_id: true, engagement: { select: { audit_type: { select: { audit_name: true } } } } } } },
+  });
+  if (!sub || sub.item_kind === 'folder' || !isLeadSchedule(sub.description) || !isStatutoryType(sub.working_item.engagement.audit_type.audit_name)) return;
+  const own = !sub.template_id; // the lead schedule the app added itself
+  if (!own && sub.item_kind !== 'table') return;
+  if (own && sub.item_kind !== 'table' && !/^Lead Schedule - /.test(sub.description)) return;
+  const [imp, existing] = await Promise.all([
+    prisma.trialBalanceImport.findUnique({ where: { engagement_id: sub.working_item.engagement_id } }),
+    prisma.checklistTable.findMany({ where: { sub_id: subId }, select: { table_id: true, sort: true, meta: true } }),
+  ]);
+  const page = existing.find((t) => (t.meta as any)?.lead);
+  if (own && sub.item_kind === 'table' && !page) return;
+  const stamp = imp ? imp.imported_at.toISOString() : null;
+  if (page ? (page.meta as any).imported_at === stamp : !imp) return;
+
+  let lines: any[] = [];
+  if (imp) {
+    const [all, siblings] = await Promise.all([
+      prisma.trialBalanceLine.findMany({ where: { working_id: sub.working_id }, orderBy: { sort: 'asc' } }),
+      prisma.subChecklistItem.findMany({ where: { working_id: sub.working_id, item_kind: { not: 'folder' } }, select: { sub_id: true, description: true }, orderBy: { sno: 'asc' } }),
+    ]);
+    const leads = siblings.filter((s) => isLeadSchedule(s.description));
+    lines = all.filter((l) => pickLeadSchedule(leads, l.group_name || '', l.sub_group)?.sub_id === subId);
+  }
+  if (!page && !lines.length) return;
+  let typed = new Map<string, any>();
+  if (!page && own && sub.workbook_key) {
+    const obj = await storeGet(sub.workbook_key);
+    if (!obj) return;
+    typed = inputsFromWorkbook(await streamToBuffer(obj.stream as any));
+  }
+  const INPUT = ['adj', 'wp', 'rem'];
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)', 918276000000 + subId);
+      const cur = (await tx.checklistTable.findMany({ where: { sub_id: subId } })).find((t) => (t.meta as any)?.lead);
+      if (cur && (cur.meta as any).imported_at === stamp) return;
+      const columns = imp ? leadColumns(imp.cur_label, imp.prev_label) : (cur!.columns as any);
+      const intro = imp ? [`Balances from the trial balance "${imp.file_name}". Adjustments, references and remarks are kept when another trial balance is used.`] : ['No trial balance is in use for this engagement now.'];
+      const data = { name: own ? LEAD_SHEET : 'Trial balance figures', intro, columns: columns as any, meta: { lead: true, imported_at: stamp } };
+      const table = cur
+        ? await tx.checklistTable.update({ where: { table_id: cur.table_id }, data })
+        : await tx.checklistTable.create({ data: { ...data, sub_id: subId, sort: own ? 0 : Math.max(0, ...existing.map((t) => t.sort)) + 1 } });
+      const rows = await tx.checklistTableRow.findMany({ where: { table_id: table.table_id }, include: { _count: { select: { attachments: true } } } });
+      const byKey = new Map(rows.filter((r) => (r.cells as any)?._tb).map((r) => [(r.cells as any)._tb as string, r]));
+      const fresh: any[] = [];
+      const used = new Set<number>();
+      for (const [i, l] of lines.entries()) {
+        const cells: any = leadCells({ gl_code: l.gl_code, gl_description: l.gl_description, cur: l.amount_cur, prev: l.amount_prev });
+        const old = byKey.get(cells._tb);
+        if (old && !used.has(old.row_id)) {
+          used.add(old.row_id);
+          for (const k of INPUT) if ((old.cells as any)[k]) cells[k] = (old.cells as any)[k];
+          await tx.checklistTableRow.update({ where: { row_id: old.row_id }, data: { cells, sort: (i + 1) * 1024 } });
+        } else fresh.push({ table_id: table.table_id, sort: (i + 1) * 1024, cells: { ...cells, ...(typed.get(cells._tb) || {}) } });
+      }
+      if (fresh.length) await tx.checklistTableRow.createMany({ data: fresh });
+      for (const r of rows) {
+        const c = r.cells as any;
+        if (!c?._tb || used.has(r.row_id)) continue;
+        // A ledger that is no longer in the trial balance goes, unless the team wrote something beside it
+        if (r._count.attachments || INPUT.some((k) => c[k])) {
+          const { cur: _c, prev: _p, ...rest } = c;
+          await tx.checklistTableRow.update({ where: { row_id: r.row_id }, data: { cells: rest, sort: (lines.length + 1) * 1024 + r.row_id } });
+        } else await tx.checklistTableRow.delete({ where: { row_id: r.row_id } });
+      }
+      if (sub.item_kind !== 'table') await tx.subChecklistItem.update({ where: { sub_id: subId }, data: { item_kind: 'table' } });
+    },
+    { timeout: 60000, maxWait: 20000 }
+  );
 };
 
 const loadSub = (subId: number) =>
   prisma.subChecklistItem.findUnique({
     where: { sub_id: subId },
-    select: { sub_id: true, working_id: true, item_kind: true, status: true, description: true, sno: true },
+    select: { sub_id: true, working_id: true, item_kind: true, status: true, description: true, sno: true, workbook_key: true },
   });
 
 /** A reviewed point that is filled in again needs a fresh review. */
@@ -138,7 +230,7 @@ export const cleanCells = (input: any, columns: any[]): Record<string, CellValue
   const cols = new Map(columns.map((c: any) => [c.key, c]));
   for (const [key, v] of Object.entries(input)) {
     const col: any = cols.get(key);
-    if (!col) continue;
+    if (!col || col.calc || col.fixed) continue; // worked out by the app, or taken from the trial balance
     if (v === null) {
       out[key] = null;
       continue;
@@ -182,16 +274,38 @@ const mergeCells = (prev: any, patch: Record<string, any>) => {
 export const getSubItemTables = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const subId = parseInt(req.params.subId, 10);
+    const pageId = Number(req.query.page) || 0;
+    if (!pageId) {
+      await convertToTables(subId);
+      await syncLeadTable(subId).catch((e) => console.warn(`[lead] ${subId}: ${e?.message || e}`));
+    }
     const sub = await loadSub(subId);
     if (!sub || sub.item_kind !== 'table') {
-      res.status(404).json({ error: 'This checklist is not a table.' });
+      // The library file could not be read: the screen opens the spreadsheet instead
+      res.status(404).json({ error: 'This checklist is not a table.', code: 'NOT_A_TABLE' });
       return;
     }
-    const tables = await prisma.checklistTable.findMany({
-      where: { sub_id: subId },
-      orderBy: { sort: 'asc' },
-      include: { rows: { select: rowSelect, orderBy: [{ sort: 'asc' }, { row_id: 'asc' }] } },
-    });
+    const pages = guidesFirst(
+      (
+        await prisma.checklistTable.findMany({
+          where: { sub_id: subId, ...(pageId ? { table_id: pageId } : {}) },
+          orderBy: { sort: 'asc' },
+          include: { _count: { select: { rows: true } } },
+        })
+      ).filter((t) => !isRetiredTable(t.name))
+    );
+    // Workbooks with dozens of long pages: the entries of a page are sent when it is opened
+    const heavy = !pageId && pages.reduce((n, t) => n + t._count.rows, 0) > MAX_ROWS_AT_ONCE;
+    const withRows = heavy ? [] : pages.map((t) => t.table_id);
+    const allRows = withRows.length
+      ? await prisma.checklistTableRow.findMany({ where: { table_id: { in: withRows } }, select: { ...rowSelect, table_id: true }, orderBy: [{ sort: 'asc' }, { row_id: 'asc' }] })
+      : [];
+    const rowsOf = new Map<number, typeof allRows>();
+    for (const r of allRows) {
+      if (!rowsOf.has(r.table_id)) rowsOf.set(r.table_id, []);
+      rowsOf.get(r.table_id)!.push(r);
+    }
+    const tables = pages.map(({ _count, ...t }) => ({ ...t, row_count: _count.rows, rows_pending: heavy, rows: rowsOf.get(t.table_id) || [] }));
     const userIds = Array.from(new Set(tables.flatMap((t) => t.rows.map((r) => r.created_by).filter(Boolean) as number[])));
     const users = await prisma.user.findMany({ where: { user_id: { in: userIds } }, select: { user_id: true, name: true } });
     const names = new Map(users.map((u) => [u.user_id, u.name]));
@@ -200,7 +314,8 @@ export const getSubItemTables = async (req: AuthenticatedRequest, res: Response)
       data: {
         sub_id: sub.sub_id,
         status: sub.status,
-        tables: tables.filter((t) => !isRetiredTable(t.name)).map((t) => ({
+        has_workbook: !!sub.workbook_key,
+        tables: tables.map((t) => ({
           ...t,
           rows: t.rows.map((r) => ({ ...r, created_by_name: r.created_by ? names.get(r.created_by) || null : null })),
         })),

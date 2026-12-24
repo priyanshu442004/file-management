@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest, JWT_SECRET } from '../middleware/auth';
 import { UserRole } from '../../../shared/types';
+import { clientIp, forgetPosition, rememberPosition } from '../lib/request-context';
 
 export const login = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -85,6 +86,39 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Login failed.' });
+  }
+};
+
+const inRange = (n: number, max: number) => Number.isFinite(n) && Math.abs(n) <= max;
+
+// POST /auth/location  { latitude, longitude, accuracy } | { denied: true }
+// Sent once after sign-in, when the person allows (or refuses) location in the browser. A shared
+// position is written to that sign-in's audit trail entry; a refusal leaves the IP address there.
+export const saveLoginLocation = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.user_id;
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    if (req.body?.denied) {
+      forgetPosition(userId);
+      res.json({ success: true, source: 'ip' });
+      return;
+    }
+    if (req.body?.latitude == null || req.body?.longitude == null || !inRange(latitude, 90) || !inRange(longitude, 180)) {
+      res.status(400).json({ error: 'The location was not received.' });
+      return;
+    }
+    const accuracy = Number.isFinite(Number(req.body.accuracy)) ? Math.round(Number(req.body.accuracy)) : null;
+    const location = rememberPosition(userId, { ip: clientIp(req), latitude, longitude, accuracy });
+    const login = await prisma.auditActivityLog.findFirst({
+      where: { actor_id: userId, action: 'USER_LOGIN', timestamp: { gte: new Date(Date.now() - 15 * 60 * 1000) } },
+      orderBy: { timestamp: 'desc' },
+      select: { log_id: true },
+    });
+    if (login) await prisma.auditActivityLog.update({ where: { log_id: login.log_id }, data: { location, latitude, longitude, location_source: 'device' } });
+    res.json({ success: true, source: 'device', location });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 };
 

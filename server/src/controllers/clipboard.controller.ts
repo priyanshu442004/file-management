@@ -94,9 +94,16 @@ const copySubTree = async (
   // A table point keeps its pages, entries and the files of each cell
   for (const t of src.tables) {
     const table = await prisma.checklistTable.create({
-      data: { sub_id: created.sub_id, sort: t.sort, name: t.name, intro: t.intro as any, columns: t.columns as any },
+      data: { sub_id: created.sub_id, sort: t.sort, name: t.name, intro: t.intro as any, columns: t.columns as any, meta: t.meta as any },
     });
-    for (const r of t.rows) {
+    const by = req.user?.user_id || null;
+    const plain = t.rows.filter((r) => !r.attachments.length);
+    for (let i = 0; i < plain.length; i += 1000) {
+      await prisma.checklistTableRow.createMany({
+        data: plain.slice(i, i + 1000).map((r) => ({ table_id: table.table_id, sort: r.sort, cells: r.cells as any, created_by: by, updated_by: by })),
+      });
+    }
+    for (const r of t.rows.filter((x) => x.attachments.length)) {
       const row = await prisma.checklistTableRow.create({
         data: { table_id: table.table_id, sort: r.sort, cells: r.cells as any, created_by: req.user?.user_id || null, updated_by: req.user?.user_id || null },
       });
@@ -240,7 +247,7 @@ export const pasteSubItem = async (req: AuthenticatedRequest, res: Response): Pr
 };
 
 /** Gives every row of an engagement an explicit sort_index in its current display order. */
-const materializeOrder = async (engagementId: number) => {
+export const materializeOrder = async (engagementId: number) => {
   const rows = await prisma.workingItem.findMany({
     where: { engagement_id: engagementId },
     select: { working_id: true, sort_index: true, display_category: true, checklist_item: { select: { item_ref: true, phase_category: true } } },
@@ -255,7 +262,7 @@ const materializeOrder = async (engagementId: number) => {
 };
 
 /** sort_index for a row placed after `afterId` (or at the end of `category`). */
-const slotIndex = (rows: any[], category: string, afterId: number | null, excludeId?: number): number => {
+export const slotIndex = (rows: any[], category: string, afterId: number | null, excludeId?: number): number => {
   const list = rows.filter((r) => r.working_id !== excludeId && (r.display_category || r.checklist_item.phase_category) === category);
   const i = afterId ? list.findIndex((r) => r.working_id === afterId) : -1;
   if (i === -1) return (list.length ? list[list.length - 1].sort_index : 0) + 1024;

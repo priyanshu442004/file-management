@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { login, getMe, updateMyProfile, changePassword } from '../controllers/auth.controller';
+import { login, getMe, updateMyProfile, changePassword, saveLoginLocation } from '../controllers/auth.controller';
 import {
   listStaff,
   createStaff,
@@ -94,7 +94,12 @@ import {
   getTrialBalanceSummary,
   deleteTrialBalance,
   getWorkingItemTrialBalance,
+  listTrialBalances,
+  getTrialBalanceFile,
+  deleteTrialBalanceFile,
+  getTrialBalanceLines,
 } from '../controllers/trial-balance.controller';
+import { getRollForwardSource } from '../controllers/roll-forward.controller';
 import express from 'express';
 import multer from 'multer';
 import { authenticateToken, requireRole } from '../middleware/auth';
@@ -116,6 +121,7 @@ const router = Router();
 // --- Auth Routes ---
 router.post('/auth/login', login);
 router.get('/auth/me', authenticateToken, getMe);
+router.post('/auth/location', authenticateToken, saveLoginLocation);
 router.put('/auth/profile', authenticateToken, updateMyProfile);
 router.post('/auth/change-password', authenticateToken, changePassword);
 
@@ -158,6 +164,7 @@ router.get('/audit-types/:id/checklist', authenticateToken, getAuditTypeChecklis
 router.get('/engagements', authenticateToken, listEngagements);
 router.get('/engagements/:id', authenticateToken, getEngagementById);
 router.post('/engagements', authenticateToken, requireRole(MANAGEMENT_ROLES), createEngagement);
+router.get('/engagements/:id/roll-forward', authenticateToken, requireRole(MANAGEMENT_ROLES), getRollForwardSource);
 router.put('/engagements/:id/partner-dates', authenticateToken, requireRole(PARTNER_ROLES), updatePartnerDates);
 router.post('/engagements/:id/signoff', authenticateToken, requireRole(PARTNER_ROLES), signOffEngagement);
 router.put('/engagements/:id/period', authenticateToken, requireRole(MANAGEMENT_ROLES), updateEngagementPeriod);
@@ -229,6 +236,10 @@ router.get('/engagements/:id/trial-balance', authenticateToken, requireRole(ALL_
 router.post('/engagements/:id/trial-balance/preview', authenticateToken, requireRole(ALL_ROLES), previewTrialBalance);
 router.post('/engagements/:id/trial-balance', authenticateToken, requireRole(ALL_ROLES), importTrialBalance);
 router.delete('/engagements/:id/trial-balance', authenticateToken, requireRole(EDIT_PREDEFINED_ROLES), deleteTrialBalance);
+router.get('/engagements/:id/trial-balance/lines', authenticateToken, requireRole(ALL_ROLES), getTrialBalanceLines);
+router.get('/trial-balances', authenticateToken, requireRole(ALL_ROLES), listTrialBalances);
+router.get('/trial-balances/:fileId', authenticateToken, requireRole(ALL_ROLES), getTrialBalanceFile);
+router.delete('/trial-balances/:fileId', authenticateToken, requireRole(ALL_ROLES), deleteTrialBalanceFile);
 router.get('/working-items/:id/trial-balance', authenticateToken, requireRole(ALL_ROLES), getWorkingItemTrialBalance);
 
 // --- Evidence & Attachments (checklist evidence) ---

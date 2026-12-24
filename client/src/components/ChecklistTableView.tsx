@@ -12,7 +12,8 @@ import {
   Trash2,
   GripVertical,
   Info,
-  Download,
+  Search,
+  ListPlus,
   CheckCircle2,
   AlertCircle,
   BookOpen,
@@ -25,20 +26,21 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { canRemove, canEditPredefined } from '@shared/types';
 import { ConfirmDialog } from './ContextMenu';
-import { ColResizer, useStoredSizes } from './ColumnResize';
+import { useStoredSizes } from './ColumnResize';
+import { numberOf, showCalc, showNumber, toNumber } from '../utils/tableCalc';
 import { AttachmentPreview } from './AttachmentPreview';
 import { WordEditor } from './WordEditor';
-import { downloadXlsx } from '../utils/sheet';
 import { exportDocx, importDocx } from '../utils/docx';
 import { uploadAttachment, formatSize, fetchAttachmentBlob, isExcelName, isWordName, MAX_ATTACHMENT_BYTES } from '../utils/attachments';
 
 const ExcelView = lazy(() => import('./ExcelView'));
 
 /**
- * A questionnaire filled in as a table (client feedback, 16 Dec 2026).
- * Each page is one sheet of the original Excel file. The numbered points are the columns, and
- * every entry the team adds is a row. Each cell can hold its own files: Excel and Word files open
- * in the Excel / Word editors and can be changed and saved there.
+ * An Excel checklist filled in as tables (client feedback, 16 and 24 Dec 2026).
+ * Each page is one sheet of the original file. Every entry is a block whose columns are laid out in
+ * a grid that wraps to the width of the screen, so nothing is reached by scrolling sideways.
+ * Each cell can hold its own files: Excel and Word files open in the Excel / Word editors and can
+ * be changed and saved there.
  * Changes save on their own a moment after typing stops.
  */
 
@@ -53,6 +55,16 @@ type Column = {
   kind: 'choice' | 'text' | 'date';
   choices?: string[];
   comment?: string;
+  /** printed parts of a line: its serial number or short name, and its main text */
+  role?: 'label' | 'main' | 'serial';
+  num?: boolean;
+  /** worked out from other columns: "{c4}-{c5}" */
+  calc?: string;
+  pct?: boolean;
+  /** has a total at the end of the page */
+  sum?: boolean;
+  /** filled by the app, not typed */
+  fixed?: boolean;
 };
 /** a: chosen answer, t: text or date, x: further values added to the same cell */
 type Cell = { a?: string; t?: string; x?: string[] };
@@ -69,38 +81,32 @@ type Att = {
 type Row = {
   row_id: number;
   sort: number;
-  cells: Record<string, Cell>;
+  /** answers by column; _s section heading, _p printed in the workbook, _d the workbook's own values */
+  cells: Record<string, any>;
   created_by?: number | null;
   created_by_name?: string | null;
   created_at?: string;
   updated_at?: string;
   attachments: Att[];
 };
-type Table = { table_id: number; name: string; intro: string[]; columns: Column[]; rows: Row[] };
+type Table = { table_id: number; name: string; intro: string[]; columns: Column[]; rows: Row[]; row_count?: number; rows_pending?: boolean };
 
-const PAGE_SIZE = 10;
-const BAND = ['bg-teal-50', 'bg-sky-50', 'bg-violet-50', 'bg-amber-50', 'bg-rose-50', 'bg-emerald-50', 'bg-indigo-50', 'bg-orange-50'];
-const BAND_TEXT = ['text-teal-800', 'text-sky-800', 'text-violet-800', 'text-amber-800', 'text-rose-800', 'text-emerald-800', 'text-indigo-800', 'text-orange-800'];
+const pageSizeOf = (t?: Table) => (t?.columns.some(isHead) ? 25 : 10);
 const CHOICE_STYLE: Record<string, string> = {
   Yes: 'bg-emerald-600 text-white border-emerald-600',
   No: 'bg-rose-500 text-white border-rose-500',
 };
 const MAX_EXTRA = 20;
-const ENTRY_COL = '#entry';
-const defaultWidth = (c: Column) => (c.kind === 'date' ? 190 : 260);
 const NO_SECTION = 'General';
+const ALL_SECTIONS = -1;
+const GAP = 16;
+const isHead = (c: Column) => !!c.role;
+const canFill = (c: Column) => !c.role && !c.calc && !c.fixed;
 const sentence = (s?: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : '');
 
 const dateText = (v: string) => {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-};
-/** Text of a cell for downloads and labels. */
-const cellText = (col: Column, cell?: Cell) => {
-  if (!cell) return '';
-  const values = [cell.t, ...(cell.x || [])].filter((v): v is string => !!v?.trim()).map((v) => (col.kind === 'date' ? dateText(v) : v));
-  const text = values.join('; ');
-  return col.kind === 'choice' ? [cell.a, text].filter(Boolean).join(' – ') : text;
 };
 const isAnswered = (c: Column, cell?: Cell) => !!(c.kind === 'choice' ? cell?.a : cell?.t?.trim() || cell?.x?.some((v) => v.trim()));
 
@@ -116,6 +122,7 @@ const StretchText: React.FC<{
   placeholder: string;
   label: string;
   large?: boolean;
+  num?: boolean;
   autoFocus?: boolean;
   height?: number;
   onHeight?: (px: number | null) => void;
@@ -123,10 +130,12 @@ const StretchText: React.FC<{
   width?: number;
   onWidth?: (px: number | null) => void;
   onChange: (v: string) => void;
-}> = ({ value, placeholder, label, large, autoFocus, height, onHeight, width, onWidth, onChange }) => {
+}> = ({ value, placeholder, label, large, num, autoFocus, height, onHeight, width, onWidth, onChange }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
   const drag = useRef<{ x: number; y: number; h: number; w: number } | null>(null);
-  const minH = large ? 64 : 34;
+  const [typing, setTyping] = useState(false);
+  const minH = large && !num ? 64 : 38;
+  const shown = num && !typing && toNumber(value) !== null ? showNumber(toNumber(value)) : value;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -135,7 +144,7 @@ const StretchText: React.FC<{
       return;
     }
     el.style.height = 'auto';
-    el.style.height = `${Math.max(minH, Math.min(large ? 320 : 120, el.scrollHeight + 2))}px`;
+    el.style.height = `${Math.max(minH, Math.min(large ? 320 : 180, el.scrollHeight + 2))}px`;
   }, [value, large, height, width, minH]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
@@ -146,15 +155,18 @@ const StretchText: React.FC<{
         ref={ref}
         rows={1}
         aria-label={label}
-        value={value}
+        value={shown}
+        inputMode={num ? 'decimal' : undefined}
         placeholder={placeholder}
+        onFocus={() => setTyping(true)}
+        onBlur={() => setTyping(false)}
         onChange={(e) => onChange(e.target.value)}
-        className="block w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 pr-4 text-[13px] leading-snug text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:border-teal-400 focus:ring-2 focus:ring-teal-100 focus:outline-none"
+        className={`${num ? 'text-right tabular-nums' : ''} block w-full resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 pr-4 text-[14px] leading-snug text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:border-sheet-500 focus:ring-2 focus:ring-sheet-100 focus:outline-none`}
       />
       <span
         aria-hidden="true"
         data-stretch
-        title="Drag to stretch. Double-click to reset."
+        title="Drag down for height, sideways for width. Double-click to reset."
         style={{ touchAction: 'none' }}
         onPointerDown={(e) => {
           if (e.button !== 0 || !ref.current) return;
@@ -168,12 +180,15 @@ const StretchText: React.FC<{
           const dy = e.clientY - d.y;
           const dx = e.clientX - d.x;
           if (Math.abs(dy) > 2) onHeight?.(Math.max(minH, Math.min(600, d.h + dy)));
-          if (d.w && Math.abs(dx) > 2) onWidth?.(Math.max(140, Math.min(900, d.w + dx)));
+          if (d.w && Math.abs(dx) > 2) onWidth?.(Math.max(140, Math.min(2400, d.w + dx)));
         }}
         onPointerUp={() => (drag.current = null)}
         onPointerCancel={() => (drag.current = null)}
-        onDoubleClick={() => onHeight?.(null)}
-        className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize text-slate-400 hover:text-teal-600"
+        onDoubleClick={() => {
+          onHeight?.(null);
+          onWidth?.(null);
+        }}
+        className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize text-slate-400 hover:text-sheet-600"
       >
         <svg viewBox="0 0 16 16" className="h-full w-full" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
           <path d="M12.5 6.5l-6 6M12.5 10l-2.5 2.5" />
@@ -201,12 +216,12 @@ type CellProps = {
   onRemoveFile: (a: Att) => void;
 };
 
-const iconBtn = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-teal-50 hover:text-teal-700 disabled:opacity-30 cursor-pointer';
+const iconBtn = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-sheet-50 hover:text-sheet-700 disabled:opacity-30 cursor-pointer';
 
 const CellEditor: React.FC<CellProps> = memo(
   ({ col, cell, files, uploading, large, heights, onHeight, width, onWidth, canRemoveFile, onChange, onAttach, onOpenFile, onRemoveFile }) => {
     const [focusBox, setFocusBox] = useState<number | null>(null);
-    const name = [col.ref, col.label].filter(Boolean).join(' ');
+    const name = [col.ref !== col.label ? col.ref : '', col.label].filter(Boolean).join(' ');
     const extras = cell?.x || [];
     const commit = (next: Cell) => {
       if (!next.a) delete next.a;
@@ -234,7 +249,7 @@ const CellEditor: React.FC<CellProps> = memo(
           <Plus className="w-4 h-4" />
         </button>
         {uploading !== undefined ? (
-          <span className="inline-flex items-center gap-1 px-1 text-[11px] text-teal-700">
+          <span className="inline-flex items-center gap-1 px-1 text-[11px] text-sheet-700">
             <Loader2 className="w-3 h-3 animate-spin" /> {uploading}%
           </span>
         ) : (
@@ -251,19 +266,20 @@ const CellEditor: React.FC<CellProps> = memo(
           aria-label={i ? `${name}, value ${i + 1}` : name}
           value={v}
           onChange={(e) => setValue(i, e.target.value)}
-          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[13px] text-slate-900 hover:border-slate-300 focus:border-teal-400 focus:ring-2 focus:ring-teal-100 focus:outline-none"
+          className="w-full h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-[14px] text-slate-900 hover:border-slate-400 focus:border-sheet-400 focus:ring-2 focus:ring-sheet-100 focus:outline-none"
         />
       ) : (
         <StretchText
           label={`${name}${col.kind === 'choice' ? ' – comments' : ''}${i ? `, value ${i + 1}` : ''}`}
           value={v}
           large={large}
+          num={col.num && col.kind !== 'choice'}
           autoFocus={focusBox === i}
           height={heights?.[i]}
           onHeight={onHeight && ((px) => onHeight(i, px))}
           width={width}
           onWidth={onWidth}
-          placeholder={i ? `Value ${i + 1}` : col.kind === 'choice' ? (col.comment ? sentence(col.comment) : 'Comments') : 'Type here'}
+          placeholder={i ? `Value ${i + 1}` : col.kind === 'choice' ? (col.comment ? sentence(col.comment) : 'Comments') : col.num ? '0' : 'Type here'}
           onChange={(t) => setValue(i, t)}
         />
       );
@@ -282,8 +298,8 @@ const CellEditor: React.FC<CellProps> = memo(
                     aria-checked={on}
                     onClick={() => commit({ ...(cell || {}), a: on ? undefined : ch })}
                     title={on ? 'Click again to clear' : undefined}
-                    className={`px-2.5 py-1 rounded-full border text-[12px] font-semibold transition cursor-pointer ${
-                      on ? CHOICE_STYLE[ch] || 'bg-slate-600 text-white border-slate-600' : 'bg-white text-slate-600 border-slate-200 hover:border-teal-300 hover:text-teal-700'
+                    className={`h-8 px-3 rounded-lg border text-[13px] font-semibold transition-colors cursor-pointer ${
+                      on ? CHOICE_STYLE[ch] || 'bg-slate-600 text-white border-slate-600' : 'bg-white text-slate-600 border-slate-200 hover:border-sheet-300 hover:text-sheet-700'
                     }`}
                   >
                     {ch}
@@ -316,11 +332,11 @@ const CellEditor: React.FC<CellProps> = memo(
                     type="button"
                     onClick={() => onOpenFile(a)}
                     title={`Open ${a.file_name}${a.work_updated_at ? ' (has saved changes)' : ''}`}
-                    className="inline-flex min-w-0 items-center gap-1 hover:text-teal-700 cursor-pointer"
+                    className="inline-flex min-w-0 items-center gap-1 hover:text-sheet-700 cursor-pointer"
                   >
-                    <Icon className={`w-3.5 h-3.5 shrink-0 ${isExcelName(a.file_name) ? 'text-emerald-600' : isWordName(a.file_name) ? 'text-blue-600' : 'text-slate-400'}`} />
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${isExcelName(a.file_name) ? 'text-sheet-600' : isWordName(a.file_name) ? 'text-blue-600' : 'text-slate-400'}`} />
                     <span className="truncate max-w-[180px]">{a.file_name}</span>
-                    {a.work_updated_at && <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0" />}
+                    {a.work_updated_at && <span className="w-1.5 h-1.5 rounded-full bg-sheet-500 shrink-0" />}
                   </button>
                   {canRemoveFile(a) && (
                     <button type="button" onClick={() => onRemoveFile(a)} aria-label={`Remove ${a.file_name}`} title="Remove file" className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer">
@@ -487,7 +503,11 @@ export const ChecklistTableView: React.FC<{
   /** the point's status may have changed (a reviewed point that is edited again) */
   onChanged: () => void;
   onToast: (type: 'success' | 'error', message: string) => void;
-}> = ({ sub, clientName, onClose, onChanged, onToast }) => {
+  /** the library file could not be read as tables: open the spreadsheet instead */
+  onNotTable?: () => void;
+  /** opens the Excel copy this checklist was kept in before it became tables */
+  onOpenWorkbook?: () => void;
+}> = ({ sub, clientName, onClose, onChanged, onToast, onNotTable, onOpenWorkbook }) => {
   const { user } = useAuth();
   const [tables, setTables] = useState<Table[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -504,6 +524,12 @@ export const ChecklistTableView: React.FC<{
   const [confirmClose, setConfirmClose] = useState(false);
   const [uploading, setUploading] = useState<Record<string, number>>({});
   const [openFile, setOpenFile] = useState<{ att: Att; kind: 'excel' | 'word' | 'other' } | null>(null);
+  const [hasWorkbook, setHasWorkbook] = useState(false);
+  const [part, setPart] = useState('');
+  const [find, setFind] = useState('');
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [pageFind, setPageFind] = useState('');
+  const [pageError, setPageError] = useState(false);
   const [drag, setDrag] = useState<{ id: number; over: number | null; pos: 'before' | 'after' } | null>(null);
   const pending = useRef(new Map<number, Record<string, Cell | null>>());
   const timers = useRef(new Map<number, any>());
@@ -518,10 +544,12 @@ export const ChecklistTableView: React.FC<{
     try {
       const data = (await api.get(`/sub-items/${sub.sub_id}/tables`)).data.data;
       setTables(data.tables);
+      setHasWorkbook(!!data.has_workbook);
     } catch (e: any) {
+      if (e?.response?.data?.code === 'NOT_A_TABLE' && onNotTable) return onNotTable();
       setLoadError(e?.response?.data?.error || 'Could not open this checklist.');
     }
-  }, [sub.sub_id]);
+  }, [sub.sub_id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     load();
   }, [load]);
@@ -536,14 +564,71 @@ export const ChecklistTableView: React.FC<{
 
   const table = tables?.[pageIdx];
   const rows = table?.rows || [];
-  const rowPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const shownRows = rows.slice(rowPage * PAGE_SIZE, rowPage * PAGE_SIZE + PAGE_SIZE);
-  const [widths, setWidth] = useStoredSizes(`auditflow_cols_table_${table?.table_id || 0}`);
+  const PAGE_SIZE = pageSizeOf(table);
+  const register = !!table?.columns.some(isHead);
+
+  // Large workbooks send the entries of a page when it is opened
+  const loadPage = useCallback(
+    async (id: number) => {
+      setPageError(false);
+      try {
+        const got = (await api.get(`/sub-items/${sub.sub_id}/tables?page=${id}`)).data.data.tables[0];
+        setTables((ts) => ts && ts.map((t) => (t.table_id === id ? { ...t, ...got, rows_pending: false } : t)));
+      } catch {
+        setPageError(true);
+      }
+    },
+    [sub.sub_id]
+  );
+  const pendingId = table?.rows_pending ? table.table_id : 0;
+  useEffect(() => {
+    if (pendingId) loadPage(pendingId);
+  }, [pendingId, loadPage]);
+
+  /** The section heading each entry sits under; an entry added by the team belongs to the one above it. */
+  const partOf = useMemo(() => {
+    const out = new Map<number, string>();
+    let now = '';
+    rows.forEach((r) => {
+      if (r.cells._s) now = String(r.cells._s);
+      else if (r.cells._p) now = '';
+      out.set(r.row_id, now);
+    });
+    return out;
+  }, [rows]);
+  const parts = useMemo(() => [...new Set([...partOf.values()].filter(Boolean))], [partOf]);
+  const query = find.trim().toLowerCase();
+  const visibleRows = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          (!part || partOf.get(r.row_id) === part) &&
+          (!query || (table?.columns || []).some((c) => [r.cells[c.key]?.a, r.cells[c.key]?.t, ...(r.cells[c.key]?.x || [])].some((v) => String(v ?? '').toLowerCase().includes(query)))) &&
+          (!onlyOpen || filled(r).done < filled(r).total)
+      ),
+    [rows, part, query, onlyOpen, partOf, table?.columns] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const narrowed = visibleRows.length !== rows.length;
+  const rowPages = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE));
+  const shownRows = visibleRows.slice(rowPage * PAGE_SIZE, rowPage * PAGE_SIZE + PAGE_SIZE);
+  const [widths, setWidth] = useStoredSizes(`auditflow_grid_table_${table?.table_id || 0}`);
   const [boxes, setBox] = useStoredSizes(`auditflow_boxes_table_${table?.table_id || 0}`);
 
   useEffect(() => {
     if (rowPage > rowPages - 1) setRowPage(rowPages - 1);
   }, [rowPage, rowPages]);
+
+  const goPage = (i: number) => {
+    setPageIdx(i);
+    setRowPage(0);
+    setShowGuide(null);
+    setFormRow(null);
+    setPart('');
+    setFind('');
+    setOnlyOpen(false);
+    setPageError(false);
+    tableBox.current?.scrollTo({ top: 0 });
+  };
 
   // ---- saving -------------------------------------------------------------------------------
   const settle = () => {
@@ -641,15 +726,20 @@ export const ChecklistTableView: React.FC<{
   };
 
   // ---- entries --------------------------------------------------------------------------------
-  const addRow = async () => {
+  const addRow = async (after?: Row) => {
     if (!table) return;
     setAdding(true);
     try {
-      const res = (await api.post(`/checklist-tables/${table.table_id}/rows`, {})).data;
+      const res = (await api.post(`/checklist-tables/${table.table_id}/rows`, after ? { after_row_id: after.row_id } : {})).data;
       const row: Row = { ...res.data, attachments: res.data.attachments || [] };
       if (res.status_changed) statusDirty.current = true;
-      setTables((ts) => ts && ts.map((t) => (t.table_id === table.table_id ? { ...t, rows: [...t.rows, row] } : t)));
-      setRowPage(Math.floor(rows.length / PAGE_SIZE));
+      setTables((ts) => ts && ts.map((t) => (t.table_id === table.table_id ? { ...t, rows: after ? t.rows.flatMap((r) => (r.row_id === after.row_id ? [r, row] : [r])) : [...t.rows, row] } : t)));
+      if (!after) {
+        setPart('');
+        setFind('');
+        setOnlyOpen(false);
+        setRowPage(Math.floor(rows.length / PAGE_SIZE));
+      }
       if (formRow !== null) setFormRow(row.row_id);
       else setFocusRow(row.row_id);
     } catch (e: any) {
@@ -756,7 +846,7 @@ export const ChecklistTableView: React.FC<{
   // ---- sections: the lettered parts of the sheet (A, B, C ...). One is shown at a time. -----------
   const sections = useMemo(() => {
     const out: { name: string; columns: Column[] }[] = [];
-    (table?.columns || []).forEach((c) => {
+    (table?.columns || []).filter((c) => !isHead(c)).forEach((c) => {
       const name = c.group || NO_SECTION;
       const hit = out.find((x) => x.name === name);
       if (hit) hit.columns.push(c);
@@ -764,55 +854,49 @@ export const ChecklistTableView: React.FC<{
     });
     return out;
   }, [table?.columns]);
-  const sectionIdx = Math.min(sectionOf[table?.table_id || 0] || 0, Math.max(0, sections.length - 1));
-  const section = sections[sectionIdx];
+  const canAll = sections.length > 1;
+  const sectionIdx = Math.min(sectionOf[table?.table_id || 0] ?? (register && canAll ? ALL_SECTIONS : 0), Math.max(0, sections.length - 1));
+  /** What is on show: one section, or all of them one under the other. */
+  const shownSections = sectionIdx === ALL_SECTIONS ? sections : sections.slice(sectionIdx, sectionIdx + 1);
+  const headCols = (table?.columns || []).filter(isHead);
+  const columnMap = useMemo(() => new Map((table?.columns || []).map((c) => [c.key, c])), [table?.columns]);
   const tableBox = useRef<HTMLDivElement>(null);
   const goSection = (i: number) => {
     if (!table) return;
     setSectionOf((m) => ({ ...m, [table.table_id]: i }));
-    if (tableBox.current) tableBox.current.scrollLeft = 0;
+    tableBox.current?.scrollTo({ top: 0 });
     formBox.current?.scrollTo({ top: 0 });
   };
   const formBox = useRef<HTMLDivElement>(null);
-  const widthOf = (c: Column) => widths[c.key] || defaultWidth(c);
-  const entryWidth = widths[ENTRY_COL] || 190;
-  const tint = sectionIdx % BAND.length;
-  const headTop = section && section.name !== NO_SECTION ? 32 : 0;
-  const guideOpen = showGuide ?? (!!tables && rows.length === 0 && !!table?.intro?.length);
+  // Width of the list, measured: columns are as many as fit, and the rest go to the next line
+  const [listWidth, setListWidth] = useState(0);
+  const observer = useRef<ResizeObserver | null>(null);
+  const measure = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    if (!el) return;
+    observer.current = new ResizeObserver(([e]) => setListWidth(Math.floor(e.contentRect.width)));
+    observer.current.observe(el);
+  }, []);
+  const guideOpen = showGuide ?? (!!tables && rows.length === 0 && !table?.rows_pending && !!table?.intro?.length);
 
   // A new entry is brought into view with the cursor in its first answer
   useEffect(() => {
     if (focusRow === null) return;
-    const tr = tableBox.current?.querySelector(`tr[data-row="${focusRow}"]`);
+    const tr = tableBox.current?.querySelector(`[data-row="${focusRow}"]`);
     if (!tr) return;
     setFocusRow(null);
-    tr.scrollIntoView({ block: 'nearest' });
-    tr.querySelector<HTMLElement>('td [role=radio], td textarea, td input')?.focus({ preventScroll: true });
+    tr.scrollIntoView({ block: 'center' });
+    tr.querySelector<HTMLElement>('[role=radio], textarea, input')?.focus({ preventScroll: true });
   }, [focusRow, tables, rowPage]);
-  const nameCol = table?.columns.find((c) => c.kind === 'text' && /name|client|particular/i.test(c.label));
-  const entryLabel = (r: Row, i: number) => (nameCol && r.cells[nameCol.key]?.t?.trim()) || `Entry ${i + 1}`;
-  const filled = (r: Row) => {
-    const cols = table?.columns || [];
+  const textOf = (r: Row, c?: Column) => (c ? [r.cells[c.key]?.a, r.cells[c.key]?.t].filter(Boolean).join(' ').trim() : '');
+  const nameCol = headCols.find((c) => c.role === 'main') || table?.columns.find((c) => c.kind === 'text' && /name|client|particular/i.test(c.label));
+  const entryLabel = (r: Row, i: number) => textOf(r, nameCol) || headCols.map((c) => textOf(r, c)).find(Boolean) || `Line ${i + 1}`;
+  function filled(r: Row) {
+    // Columns the workbook already answers for this line are not work left to do
+    const own = r.cells._d || {};
+    const cols = (table?.columns || []).filter((c) => canFill(c) && !(own[c.key] && JSON.stringify(own[c.key]) === JSON.stringify(r.cells[c.key])));
     return { done: cols.filter((c) => isAnswered(c, r.cells[c.key])).length, total: cols.length };
-  };
-
-  const downloadPage = async () => {
-    if (!table) return;
-    const head = ['#', ...table.columns.map((c) => `${c.ref ? `${c.ref} ` : ''}${c.label}`)];
-    const body = rows.map((r, i) => [
-      String(i + 1),
-      ...table.columns.map((c) => {
-        const files = r.attachments.filter((a) => a.cell_key === c.key).map((a) => a.file_name);
-        return [cellText(c, r.cells[c.key]), files.length ? `[Files: ${files.join(', ')}]` : ''].filter(Boolean).join(' ');
-      }),
-    ]);
-    const groups = ['', ...table.columns.map((c) => c.group || '')];
-    try {
-      await downloadXlsx([groups, head, ...body], `${pointName} - ${table.name}`.slice(0, 120), { sheetName: table.name });
-    } catch {
-      onToast('error', 'Could not create the Excel file.');
-    }
-  };
+  }
 
   const formIdx = formRow !== null ? rows.findIndex((r) => r.row_id === formRow) : -1;
   const form = formIdx >= 0 ? rows[formIdx] : null;
@@ -823,7 +907,7 @@ export const ChecklistTableView: React.FC<{
   // ---- render ----------------------------------------------------------------------------------
   const saveBadge =
     saveState === 'saving' ? (
-      <span className="inline-flex items-center gap-1.5 text-[11px] text-teal-100">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-white/90">
         <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving...
       </span>
     ) : saveState === 'error' ? (
@@ -831,22 +915,22 @@ export const ChecklistTableView: React.FC<{
         <AlertCircle className="w-3.5 h-3.5" /> Not saved — retry
       </button>
     ) : saveState === 'saved' ? (
-      <span className="inline-flex items-center gap-1.5 text-[11px] text-teal-100">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-white/90">
         <CheckCircle2 className="w-3.5 h-3.5" /> All changes saved
       </span>
     ) : (
-      <span className="text-[11px] text-teal-100/80">Changes save on their own</span>
+      <span className="text-[11px] text-white/80">Changes save on their own</span>
     );
 
   const ghostBtn =
-    'inline-flex h-9 items-center gap-1.5 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-teal-300 hover:text-teal-700 disabled:opacity-40 cursor-pointer';
+    'inline-flex h-9 items-center gap-1.5 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-sheet-300 hover:text-sheet-700 disabled:opacity-40 cursor-pointer';
   const primaryBtn =
-    'inline-flex h-9 items-center gap-1.5 px-3.5 rounded-xl bg-teal-600 text-xs font-bold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60 cursor-pointer';
+    'inline-flex h-10 items-center gap-1.5 px-4 rounded-xl bg-sheet-600 text-[13px] font-semibold text-white shadow-sm hover:bg-sheet-700 disabled:opacity-60 cursor-pointer';
   const stepBtn =
-    'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-teal-300 hover:text-teal-700 disabled:opacity-35 disabled:cursor-default cursor-pointer';
+    'inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 hover:border-sheet-300 hover:text-sheet-700 disabled:opacity-35 disabled:cursor-default cursor-pointer';
 
   /** Answers given in a section, over the entries passed in. */
-  const sectionDone = (cols: Column[], rs: Row[]) => rs.reduce((n, r) => n + cols.filter((c) => isAnswered(c, r.cells[c.key])).length, 0);
+  const sectionDone = (cols: Column[], rs: Row[]) => rs.reduce((n, r) => n + cols.filter((c) => canFill(c) && isAnswered(c, r.cells[c.key])).length, 0);
 
   /** "A. Background information" ... : picks the part of the page shown in the table and in the form. */
   const sectionPicker = (rs: Row[], id: string) =>
@@ -860,18 +944,19 @@ export const ChecklistTableView: React.FC<{
             id={id}
             value={sectionIdx}
             onChange={(e) => goSection(Number(e.target.value))}
-            className="h-9 w-[min(440px,60vw)] appearance-none truncate rounded-xl border border-teal-200 bg-teal-50/60 pl-3 pr-9 text-[13px] font-semibold text-teal-900 hover:border-teal-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 focus:outline-none cursor-pointer"
+            className="h-10 w-[min(440px,60vw)] appearance-none truncate rounded-xl border border-sheet-200 bg-sheet-50/60 pl-3 pr-9 text-[13px] font-semibold text-sheet-900 hover:border-sheet-400 focus:border-sheet-500 focus:ring-2 focus:ring-sheet-100 focus:outline-none cursor-pointer"
           >
+            <option value={ALL_SECTIONS}>All sections</option>
             {sections.map((x, i) => (
               <option key={x.name} value={i}>
                 {x.name}
-                {rs.length ? ` (${sectionDone(x.columns, rs)}/${x.columns.length * rs.length})` : ''}
+                {rs.length ? ` (${sectionDone(x.columns, rs)}/${x.columns.filter(canFill).length * rs.length})` : ''}
               </option>
             ))}
           </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-2.5 w-4 h-4 text-slate-500" />
+          <ChevronDown className="pointer-events-none absolute right-3 top-3 w-4 h-4 text-slate-500" />
         </div>
-        <button type="button" disabled={sectionIdx === 0} onClick={() => goSection(sectionIdx - 1)} aria-label="Previous section" title="Previous section" className={stepBtn}>
+        <button type="button" disabled={sectionIdx <= 0} onClick={() => goSection(sectionIdx - 1)} aria-label="Previous section" title="Previous section" className={stepBtn}>
           <ChevronLeft className="w-4 h-4" />
         </button>
         <button type="button" disabled={sectionIdx >= sections.length - 1} onClick={() => goSection(sectionIdx + 1)} aria-label="Next section" title="Next section" className={stepBtn}>
@@ -887,11 +972,91 @@ export const ChecklistTableView: React.FC<{
     return out;
   };
 
+  const manyPages = (tables?.length || 0) > 7;
+  const pageButton = (t: Table, i: number, wide?: boolean) => {
+    const on = i === pageIdx;
+    const n = t.rows_pending ? t.row_count || 0 : t.rows.length;
+    return (
+      <button
+        key={t.table_id}
+        type="button"
+        role="tab"
+        aria-selected={on}
+        onClick={() => goPage(i)}
+        className={`${wide ? 'w-full text-left' : 'max-w-[320px]'} flex min-h-9 items-center gap-2.5 rounded-xl border px-3 py-1.5 text-[13px] font-medium transition-colors cursor-pointer ${
+          on ? 'border-sheet-600 bg-sheet-600 text-white' : wide ? 'border-transparent text-slate-700 hover:bg-sheet-50 hover:text-sheet-800' : 'border-slate-200 bg-white text-slate-700 hover:border-sheet-300 hover:text-sheet-700'
+        }`}
+      >
+        <span className={`w-5 shrink-0 text-center text-[12px] tabular-nums ${on ? 'text-white/80' : 'text-slate-400'}`}>{i + 1}</span>
+        <span className="min-w-0 flex-1 truncate" title={t.name}>
+          {t.name}
+        </span>
+        {t.columns.length ? n > 0 && <span className={`shrink-0 text-[12px] tabular-nums ${on ? 'text-white/80' : 'text-slate-400'}`}>{n}</span> : <BookOpen aria-label="Instructions" className={`h-3.5 w-3.5 shrink-0 ${on ? 'text-white/80' : 'text-slate-400'}`} />}
+      </button>
+    );
+  };
+
+  /** Columns of a section, in a grid as wide as the screen allows. */
+  const fieldGrid = (r: Row, cols: Column[], width: number) => {
+    const min = register ? 210 : 270;
+    const fit = Math.max(1, Math.floor((width + GAP) / (min + GAP)));
+    const tracks = Math.min(fit, Math.max(1, cols.length));
+    const track = (width - GAP * (tracks - 1)) / tracks;
+    return (
+      <div className="grid gap-x-4 gap-y-5" style={{ gridTemplateColumns: `repeat(${tracks}, minmax(0, 1fr))` }}>
+        {cols.map((c, ci) => {
+          const span = Math.min(tracks, Math.max(1, widths[c.key] ? Math.round((widths[c.key] + GAP) / (track + GAP)) : 1));
+          const above = [c.subgroup, c.lead].filter(Boolean).join(' · ');
+          const prev = cols[ci - 1];
+          const aboveChanged = above && above !== [prev?.subgroup, prev?.lead].filter(Boolean).join(' · ');
+          return (
+            <div key={c.key} style={span > 1 ? { gridColumn: `span ${span}` } : undefined} className="flex min-w-0 flex-col">
+              {above && <div className={`mb-1 text-[12px] ${aboveChanged ? 'text-slate-600' : 'text-slate-400'}`}>{above}</div>}
+              <div className="mb-1.5 flex items-start gap-1.5 text-[13px] leading-snug">
+                {c.ref && c.ref !== c.label && <span className="shrink-0 font-semibold text-sheet-700">{c.ref}</span>}
+                <span className="min-w-0 break-words font-medium text-slate-800">{c.label}</span>
+                {c.help && (
+                  <span className="mt-0.5 shrink-0 cursor-help text-slate-400 hover:text-sheet-600" title={c.help}>
+                    <Info className="h-3.5 w-3.5" />
+                  </span>
+                )}
+              </div>
+              <div>{field(r, c, track * span + GAP * (span - 1))}</div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+  const field = (r: Row, c: Column, width?: number, large?: boolean) =>
+    c.calc || c.fixed ? (
+      <div className={`min-h-[38px] rounded-lg bg-slate-100 px-3 py-2 text-[14px] text-slate-800 ${c.num ? 'text-right tabular-nums' : ''}`} title={c.calc ? 'Worked out from the other columns' : 'Filled by the app'}>
+        {(c.calc ? showCalc(c, numberOf(columnMap, r.cells, c.key)) : c.num ? showNumber(numberOf(columnMap, r.cells, c.key)) : textOf(r, c)) || <span className="text-slate-400">–</span>}
+      </div>
+    ) : (
+      <RowCell
+        row={r}
+        col={c}
+        large={large}
+        uploading={uploading[`${r.row_id}:${c.key}`]}
+        heights={cellBoxes(large ? -r.row_id : r.row_id, c.key)}
+        onHeight={(b, px) => setBox(`${large ? -r.row_id : r.row_id}:${c.key}:${b}`, px)}
+        width={width}
+        onWidth={width ? (px) => setWidth(c.key, px) : undefined}
+        canRemoveFile={canRemoveFile}
+        onChangeCell={changeCell}
+        onAttach={attach}
+        onOpenFile={openAtt}
+        onRemoveFile={setConfirmRemoveFile}
+      />
+    );
+  const totals = (table?.columns || []).filter((c) => c.sum);
+
   const view = (
     <div role="dialog" aria-modal="true" aria-label={pointName} className="fixed inset-0 z-[80] bg-slate-50 flex flex-col overflow-hidden">
       {/* Title bar */}
-      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-5 py-2.5 text-white bg-gradient-to-r from-teal-700 via-teal-800 to-slate-800">
-        <Table2 className="w-5 h-5 text-teal-200 shrink-0" />
+      <div className="shrink-0 flex items-center gap-3 px-3 sm:px-5 py-2.5 text-white bg-sheet-600">
+        <Table2 className="w-5 h-5 text-white shrink-0" />
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-bold leading-tight truncate" title={clientName}>
             {clientName}
@@ -901,16 +1066,12 @@ export const ChecklistTableView: React.FC<{
           </h4>
         </div>
         <div className="hidden sm:block">{saveBadge}</div>
-        <button
-          type="button"
-          disabled={!table || !table.columns.length}
-          onClick={downloadPage}
-          title="Download this page as an Excel file"
-          className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 disabled:opacity-40 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" /> Excel
-        </button>
-        <button type="button" onClick={close} aria-label="Close" className="p-1.5 rounded-lg text-white/75 hover:text-white hover:bg-white/10 cursor-pointer">
+        {hasWorkbook && onOpenWorkbook && (
+          <button type="button" onClick={onOpenWorkbook} title="The Excel copy your team had saved before this checklist became tables (read only)" className="hidden md:inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/40 px-3 text-[13px] font-semibold hover:bg-white/10 cursor-pointer">
+            <FileSpreadsheet className="w-4 h-4" /> Earlier Excel copy
+          </button>
+        )}
+        <button type="button" onClick={close} aria-label="Close" className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/85 hover:text-white hover:bg-white/10 cursor-pointer">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -927,93 +1088,56 @@ export const ChecklistTableView: React.FC<{
             </>
           ) : (
             <span className="inline-flex items-center gap-2">
-              <Loader2 className="w-5 h-5 animate-spin text-teal-600" /> Opening
+              <Loader2 className="w-5 h-5 animate-spin text-sheet-600" /> Opening
             </span>
           )}
         </div>
       ) : (
         <>
-          {/* Pages (one per sheet of the original file) */}
-          <div className="shrink-0 flex items-center gap-2 px-3 sm:px-5 pt-3 pb-2 bg-white border-b border-slate-200">
-            <button
-              type="button"
-              disabled={pageIdx === 0}
-              onClick={() => {
-                setPageIdx((p) => p - 1);
-                setRowPage(0);
-                setShowGuide(null);
-                setFormRow(null);
-              }}
-              aria-label="Previous page"
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Pages">
-              {tables.map((t, i) => {
-                const on = i === pageIdx;
-                const guide = !t.columns.length;
-                return (
-                  <button
-                    key={t.table_id}
-                    type="button"
-                    role="tab"
-                    aria-selected={on}
-                    onClick={() => {
-                      setPageIdx(i);
-                      setRowPage(0);
-                      setShowGuide(null);
-                setFormRow(null);
-                    }}
-                    className={`shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                      on ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:border-teal-300 hover:text-teal-700'
-                    }`}
-                  >
-                    <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] ${on ? 'bg-white/20' : 'bg-slate-100'}`}>{i + 1}</span>
-                    {t.name}
-                    {guide ? (
-                      <span className={`text-[11px] font-medium ${on ? 'text-teal-100' : 'text-slate-400'}`}>guide</span>
-                    ) : (
-                      <span className={`text-[11px] font-medium ${on ? 'text-teal-100' : 'text-slate-400'}`}>
-                        {t.rows.length} {t.rows.length === 1 ? 'entry' : 'entries'}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+          {/* Pages (one per sheet of the original file): buttons for a few, a list at the side for many */}
+          {tables.length > 1 && !manyPages && (
+            <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 sm:px-5 py-3 bg-white border-b border-slate-200" role="tablist" aria-label="Pages">
+              {tables.map((t, i) => pageButton(t, i))}
             </div>
-            <span className="hidden lg:inline text-[11px] text-slate-400 shrink-0">
-              Page {pageIdx + 1} of {tables.length}
-            </span>
-            <button
-              type="button"
-              disabled={pageIdx >= tables.length - 1}
-              onClick={() => {
-                setPageIdx((p) => p + 1);
-                setRowPage(0);
-                setShowGuide(null);
-                setFormRow(null);
-              }}
-              aria-label="Next page"
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-
+          )}
+          {manyPages && (
+            <div className="lg:hidden shrink-0 px-3 sm:px-5 py-3 bg-white border-b border-slate-200">
+              <select aria-label="Page" value={pageIdx} onChange={(e) => goPage(Number(e.target.value))} className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-[14px]">
+                {tables.map((t, i) => (
+                  <option key={t.table_id} value={i}>
+                    {i + 1}. {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1">
+            {manyPages && (
+              <aside aria-label="Pages" className="hidden lg:flex w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
+                <div className="shrink-0 p-3">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                    <input value={pageFind} onChange={(e) => setPageFind(e.target.value)} placeholder={`Search ${tables.length} pages`} aria-label="Search pages" className="h-9 w-full rounded-xl border border-slate-300 pl-9 pr-3 text-[13px] focus:border-sheet-500 focus:outline-none focus:ring-2 focus:ring-sheet-100" />
+                  </div>
+                </div>
+                <div role="tablist" aria-label="Pages" aria-orientation="vertical" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-4">
+                  {tables.map((t, i) => (!pageFind.trim() || t.name.toLowerCase().includes(pageFind.trim().toLowerCase()) ? pageButton(t, i, true) : null))}
+                </div>
+              </aside>
+            )}
           {table && !table.columns.length ? (
         // A sheet of instructions only
         <div className="flex-1 overflow-auto px-3 sm:px-5 py-6">
               <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
                 <div className="flex items-center gap-2 mb-4">
-                  <BookOpen className="w-5 h-5 text-teal-600" />
+                  <BookOpen className="w-5 h-5 text-sheet-600" />
                   <h2 className="text-base font-bold text-slate-800">{table.name}</h2>
                 </div>
                 {table.intro.length ? (
                   <ul className="space-y-2.5 text-sm leading-relaxed text-slate-700">
                     {table.intro.map((line, i) => (
                       <li key={i} className="flex gap-2.5">
-                        <span className="mt-2 w-1.5 h-1.5 rounded-full bg-teal-400 shrink-0" />
+                        <span className="mt-2 w-1.5 h-1.5 rounded-full bg-sheet-400 shrink-0" />
                         <span className="whitespace-pre-wrap">{line}</span>
                       </li>
                     ))}
@@ -1024,25 +1148,25 @@ export const ChecklistTableView: React.FC<{
               </div>
         </div>
       ) : table ? (
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="min-w-0 flex-1 min-h-0 flex flex-col">
           {/* Guidance, section and actions */}
               <div className="shrink-0 px-3 sm:px-5 pt-3 pb-3 space-y-2.5">
                 {table.intro.length > 0 && (
-                  <div className="rounded-xl border border-teal-100 bg-teal-50/60">
+                  <div className="rounded-xl border border-sheet-100 bg-sheet-50/60">
                     <button
                       type="button"
                       onClick={() => setShowGuide(!guideOpen)}
                       aria-expanded={guideOpen}
-                      className="w-full flex items-center gap-2 px-3.5 py-2 text-left text-[13px] font-semibold text-teal-800 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-3.5 py-2 text-left text-[13px] font-semibold text-sheet-800 cursor-pointer"
                     >
                       <BookOpen className="w-4 h-4" /> How to fill this page
                       <ChevronDown className={`w-3.5 h-3.5 ml-auto transition ${guideOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {guideOpen && (
-                      <ul className="px-4 pb-3 space-y-1.5 text-[13px] leading-relaxed text-slate-700 max-h-48 overflow-auto">
+                      <ul className="px-4 pb-3 space-y-1.5 text-[13px] leading-relaxed text-slate-700 max-h-64 overflow-auto">
                         {table.intro.map((line, i) => (
                           <li key={i} className="flex gap-2">
-                            <span className="mt-2 w-1 h-1 rounded-full bg-teal-500 shrink-0" />
+                            <span className="mt-2 w-1 h-1 rounded-full bg-sheet-500 shrink-0" />
                             <span className="whitespace-pre-wrap">{line}</span>
                           </li>
                         ))}
@@ -1050,23 +1174,83 @@ export const ChecklistTableView: React.FC<{
                     )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={addRow} disabled={adding} className={primaryBtn}>
-                    {adding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Add entry
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button type="button" onClick={() => addRow()} disabled={adding || !!table.rows_pending} className={primaryBtn}>
+                    {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add entry
                   </button>
                   {sectionPicker(rows, 'table-section')}
-                  <span className="hidden xl:inline text-[12px] text-slate-500">
-                    <PanelRightOpen className="inline w-3.5 h-3.5 -mt-0.5" /> opens an entry as a form. Drag <GripVertical className="inline w-3.5 h-3.5 -mt-0.5" /> to reorder.{' '}
-                    <Paperclip className="inline w-3 h-3 -mt-0.5" /> attaches files.
-                  </span>
+                  {parts.length > 1 && (
+                    <select
+                      aria-label="Part of the page"
+                      value={part}
+                      onChange={(e) => {
+                        setPart(e.target.value);
+                        setRowPage(0);
+                        tableBox.current?.scrollTo({ top: 0 });
+                      }}
+                      className="h-10 w-[min(340px,70vw)] truncate rounded-xl border border-slate-300 bg-white px-3 text-[13px] font-medium text-slate-800 hover:border-sheet-400 focus:border-sheet-500 focus:outline-none focus:ring-2 focus:ring-sheet-100 cursor-pointer"
+                    >
+                      <option value="">All parts of this page</option>
+                      {parts.map((x) => (
+                        <option key={x} value={x}>
+                          {x}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {rows.length > 5 && (
+                    <>
+                      <div className="relative">
+                        <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                        <input
+                          type="search"
+                          value={find}
+                          onChange={(e) => {
+                            setFind(e.target.value);
+                            setRowPage(0);
+                          }}
+                          placeholder="Search this page"
+                          aria-label="Search this page"
+                          className="h-10 w-52 rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-[13px] focus:border-sheet-500 focus:outline-none focus:ring-2 focus:ring-sheet-100"
+                        />
+                      </div>
+                      <label className="inline-flex h-10 items-center gap-2 text-[13px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={onlyOpen}
+                          onChange={(e) => {
+                            setOnlyOpen(e.target.checked);
+                            setRowPage(0);
+                          }}
+                          className="h-4 w-4 accent-[#0070C0]"
+                        />
+                        Not complete only
+                      </label>
+                    </>
+                  )}
                 </div>
               </div>
 
-          {rows.length === 0 ? (
+          {table.rows_pending ? (
+            <div className="flex-1 flex items-center justify-center gap-2 text-[14px] text-slate-500">
+              {pageError ? (
+                <span>
+                  This page could not be loaded.{' '}
+                  <button type="button" onClick={() => loadPage(table.table_id)} className="font-semibold text-sheet-700 hover:underline cursor-pointer">
+                    Try again
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-sheet-600" /> Opening the page
+                </>
+              )}
+            </div>
+          ) : rows.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center px-4">
                   <div className="text-center max-w-sm">
-                    <div className="mx-auto mb-3 w-12 h-12 rounded-2xl bg-teal-50 flex items-center justify-center">
-                      <Table2 className="w-6 h-6 text-teal-600" />
+                    <div className="mx-auto mb-3 w-12 h-12 rounded-2xl bg-sheet-50 flex items-center justify-center">
+                      <Table2 className="w-6 h-6 text-sheet-600" />
                     </div>
                     <p className="text-sm font-semibold text-slate-700">No entries yet</p>
                     <p className="mt-1 text-xs text-slate-500">
@@ -1074,96 +1258,59 @@ export const ChecklistTableView: React.FC<{
                     </p>
                     <button
                       type="button"
-                      onClick={addRow}
+                      onClick={() => addRow()}
                       disabled={adding}
-                      className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold shadow-sm hover:bg-teal-700 disabled:opacity-60 cursor-pointer"
+                      className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sheet-600 text-white text-xs font-bold shadow-sm hover:bg-sheet-700 disabled:opacity-60 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" /> Add the first entry
                     </button>
                   </div>
                 </div>
           ) : (
-            section && (
+            table.columns.length > 0 && (
               <>
-                <div ref={tableBox} className="min-h-0 mx-3 sm:mx-5 rounded-xl border border-slate-200 bg-white shadow-sm overflow-auto">
-                  <table className="border-separate border-spacing-0 text-left table-fixed" style={{ width: entryWidth + section.columns.reduce((n, c) => n + widthOf(c), 0), minWidth: '100%' }}>
-                    <colgroup>
-                      <col style={{ width: entryWidth }} />
-                      {section.columns.map((c) => (
-                        <col key={c.key} style={{ width: widthOf(c) }} />
-                      ))}
-                      <col />
-                    </colgroup>
-                    <thead>
-                      {/* The section on show, in its own colour */}
-                      {section.name !== NO_SECTION && (
-                        <tr>
-                          <th className="sticky top-0 left-0 z-30 h-8 bg-white border-b border-r border-slate-200" />
-                          <th colSpan={section.columns.length + 1} className={`sticky top-0 z-20 h-8 px-3 border-b border-slate-200 text-[12px] font-bold ${BAND[tint]} ${BAND_TEXT[tint]}`}>
-                            <span className="sticky inline-block max-w-[60vw] truncate align-middle" style={{ left: entryWidth + 12 }} title={section.name}>
-                              {section.name}
-                            </span>
-                          </th>
-                        </tr>
-                      )}
-                      <tr>
-                        <th style={{ top: headTop }} className="sticky left-0 z-30 bg-slate-50 border-b border-r border-slate-200 px-3 py-2.5 text-[12px] font-semibold text-slate-500 align-bottom">
-                          Entry
-                          <ColResizer label="Entry" width={entryWidth} min={130} max={420} onResize={(px) => setWidth(ENTRY_COL, px)} />
-                        </th>
-                        {section.columns.map((c) => {
-                          const above = [c.subgroup, c.lead].filter(Boolean).join(' · ');
-                          return (
-                            <th key={c.key} style={{ top: headTop }} className="sticky z-20 bg-white border-b border-r border-slate-200 px-3 py-2.5 align-top">
-                              {above && (
-                                <div className="mb-0.5 text-[11px] font-medium text-slate-400 truncate" title={above}>
-                                  {above}
-                                </div>
-                              )}
-                              <div className="flex items-start gap-1.5 text-[13px] leading-snug">
-                                {c.ref && c.ref !== c.label && <span className={`shrink-0 px-1.5 py-0.5 rounded-md text-[11px] font-bold ${BAND[tint]} ${BAND_TEXT[tint]}`}>{c.ref}</span>}
-                                <span className="min-w-0 font-semibold text-slate-700 line-clamp-3 break-words" title={c.label}>
-                                  {c.label}
-                                </span>
-                                {c.help && (
-                                  <span className="shrink-0 mt-0.5 text-slate-400 hover:text-teal-600 cursor-help" title={c.help}>
-                                    <Info className="w-3.5 h-3.5" />
-                                  </span>
-                                )}
-                              </div>
-                              <ColResizer label={c.label} width={widthOf(c)} min={140} onResize={(px) => setWidth(c.key, px)} />
-                            </th>
-                          );
-                        })}
-                        <th style={{ top: headTop }} className="sticky z-10 bg-white border-b border-slate-200" aria-hidden="true" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shownRows.map((r) => {
+                <div ref={tableBox} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-5 pb-4">
+                  <div ref={measure} className="space-y-3">
+                    {!shownRows.length && <p className="py-16 text-center text-[14px] text-slate-500">Nothing matches. Clear the search or the filter.</p>}
+                    {listWidth > 0 &&
+                      shownRows.map((r, si) => {
                         const i = rows.indexOf(r);
                         const f = filled(r);
                         const isDrop = drag && drag.over === r.row_id && drag.id !== r.row_id;
+                        const heading = partOf.get(r.row_id) || '';
+                        const newPart = heading && (si === 0 || partOf.get(shownRows[si - 1].row_id) !== heading);
+                        const printed = !!r.cells._p;
+                        const head = headCols.filter((c) => (printed || c.fixed) && textOf(r, c));
+                        const main = head.find((c) => c.role === 'main') || null;
+                        const chips = head.filter((c) => c !== main);
+                        const typedHead = headCols.filter((c) => !head.includes(c) && !c.fixed && !printed);
+                        const inner = listWidth - 2 - 32;
+                        // A line of text with a few answers: the text stays at the left, the answers beside it
+                        const bodyCount = shownSections.reduce((n, x) => n + x.columns.length, 0);
+                        const beside = !!main && !typedHead.length && inner >= 860 && bodyCount > 0 && bodyCount <= 3;
+                        const leftWidth = beside ? Math.floor(inner * 0.42) : inner;
+                        const bodyWidth = beside ? inner - leftWidth - 24 : inner;
                         return (
-                          <tr
-                            key={r.row_id}
-                            data-row={r.row_id}
-                            onDragOver={(e) => {
-                              if (!drag) return;
-                              e.preventDefault();
-                              const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                              const pos = e.clientY < box.top + box.height / 2 ? 'before' : 'after';
-                              if (drag.over !== r.row_id || drag.pos !== pos) setDrag({ ...drag, over: r.row_id, pos });
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              if (drag && drag.over !== null) moveRow(drag.id, drag.over, drag.pos);
-                              setDrag(null);
-                            }}
-                            className={`group ${drag?.id === r.row_id ? 'opacity-40' : ''}`}
-                            style={isDrop ? { boxShadow: `inset 0 ${drag!.pos === 'before' ? '3px' : '-3px'} 0 0 #0d9488` } : undefined}
-                          >
-                            <td className="sticky left-0 z-10 bg-white group-hover:bg-teal-50 border-b border-r border-slate-200 px-2 py-2 align-top">
-                              <div className="flex items-start gap-1">
+                          <React.Fragment key={r.row_id}>
+                            {newPart && <h3 className={`text-[15px] font-semibold text-sheet-800 ${si ? 'pt-4' : 'pt-1'}`}>{heading}</h3>}
+                            <article
+                              data-row={r.row_id}
+                              onDragOver={(e) => {
+                                if (!drag) return;
+                                e.preventDefault();
+                                const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                const pos = e.clientY < box.top + box.height / 2 ? 'before' : 'after';
+                                if (drag.over !== r.row_id || drag.pos !== pos) setDrag({ ...drag, over: r.row_id, pos });
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (drag && drag.over !== null) moveRow(drag.id, drag.over, drag.pos);
+                                setDrag(null);
+                              }}
+                              className={`group rounded-2xl border border-slate-200 bg-white transition-colors focus-within:border-sheet-400 hover:border-sheet-300 ${drag?.id === r.row_id ? 'opacity-40' : ''}`}
+                              style={isDrop ? { boxShadow: `0 ${drag!.pos === 'before' ? '-3px' : '3px'} 0 0 #0070C0` } : undefined}
+                            >
+                              <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-1.5">
                                 <span
                                   draggable
                                   onDragStart={(e) => {
@@ -1173,71 +1320,97 @@ export const ChecklistTableView: React.FC<{
                                   }}
                                   onDragEnd={() => setDrag(null)}
                                   title="Drag to reorder"
-                                  className="mt-0.5 rounded text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing"
+                                  className="-ml-1.5 rounded text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing"
                                 >
                                   <GripVertical className="w-4 h-4" />
                                 </span>
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-[13px] font-semibold text-slate-900 truncate" title={entryLabel(r, i)}>
-                                    {i + 1}. {entryLabel(r, i)}
-                                  </div>
-                                  <div className="mt-1 h-1 rounded-full bg-slate-100 overflow-hidden" title={`${f.done} of ${f.total} answered`}>
-                                    <div className="h-full bg-teal-400" style={{ width: `${f.total ? Math.round((f.done / f.total) * 100) : 0}%` }} />
-                                  </div>
-                                  <div className="flex items-center text-[12px] text-slate-500">
-                                    <span className="mr-auto tabular-nums whitespace-nowrap">
+                                <span className="text-[12px] font-semibold tabular-nums text-sheet-700">{i + 1}</span>
+                                {chips.filter((c) => textOf(r, c).replace(/[.)\s]+$/, '') !== String(i + 1)).map((c) => (
+                                  <span key={c.key} title={c.label} className="max-w-[260px] truncate text-[12px] text-slate-500">
+                                    {textOf(r, c)}
+                                  </span>
+                                ))}
+                                <span className="ml-auto flex items-center gap-0.5">
+                                  {printed && r.attachments.some((x) => head.some((c) => c.key === x.cell_key)) && (
+                                    <button type="button" onClick={() => setFormRow(r.row_id)} title="Files attached to this line" className="mr-1.5 inline-flex items-center gap-1 text-[12px] text-sheet-700 hover:underline cursor-pointer">
+                                      <Paperclip className="h-3.5 w-3.5" /> {r.attachments.filter((x) => head.some((c) => c.key === x.cell_key)).length}
+                                    </button>
+                                  )}
+                                  {f.total > 0 && (
+                                    <span className={`mr-1.5 text-[12px] tabular-nums ${f.done === f.total ? 'font-semibold text-emerald-700' : 'text-slate-500'}`} title="Answers filled in">
                                       {f.done} of {f.total}
                                     </span>
-                                    <button type="button" onClick={() => setFormRow(r.row_id)} title="Open as a form" aria-label={`Open entry ${i + 1} as a form`} className={`${iconBtn} text-teal-700`}>
-                                      <PanelRightOpen className="w-4 h-4" />
+                                  )}
+                                  <button type="button" onClick={() => setFormRow(r.row_id)} title="Open as a form" aria-label={`Open line ${i + 1} as a form`} className={iconBtn}>
+                                    <PanelRightOpen className="w-4 h-4" />
+                                  </button>
+                                  <button type="button" onClick={() => addRow(r)} disabled={adding} title="Add an entry below" aria-label={`Add an entry below line ${i + 1}`} className={iconBtn}>
+                                    <ListPlus className="w-4 h-4" />
+                                  </button>
+                                  {canDeleteRow(r) && (
+                                    <button type="button" onClick={() => setConfirmDelete(r)} title="Delete entry" aria-label={`Delete line ${i + 1}`} className={`${iconBtn} hover:text-rose-600`}>
+                                      <Trash2 className="w-4 h-4" />
                                     </button>
-                                    {canDeleteRow(r) && (
-                                      <button type="button" onClick={() => setConfirmDelete(r)} title="Delete entry" aria-label={`Delete entry ${i + 1}`} className={`${iconBtn} hover:text-rose-600`}>
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
+                                  )}
+                                </span>
+                              </header>
+                              <div className={`px-4 py-3.5 ${beside ? 'flex items-start gap-6' : 'space-y-4'}`}>
+                                {main && (
+                                  <p style={beside ? { width: leftWidth } : undefined} className={`${beside ? 'shrink-0' : ''} whitespace-pre-wrap break-words text-[14px] leading-relaxed text-slate-900`}>
+                                    {textOf(r, main)}
+                                  </p>
+                                )}
+                                {typedHead.length > 0 && fieldGrid(r, typedHead, inner)}
+                                {bodyCount > 0 && (
+                                  <div className={`min-w-0 space-y-5 ${beside ? 'flex-1' : ''}`}>
+                                    {shownSections.map((x) => (
+                                      <section key={x.name}>
+                                        {shownSections.length > 1 && x.name !== NO_SECTION && <h4 className="mb-2.5 border-b border-sheet-100 pb-1 text-[13px] font-semibold text-sheet-700">{x.name}</h4>}
+                                        {fieldGrid(r, x.columns, bodyWidth)}
+                                      </section>
+                                    ))}
                                   </div>
-                                </div>
+                                )}
                               </div>
-                            </td>
-                            {section.columns.map((c) => (
-                              <td key={c.key} className="border-b border-r border-slate-200 px-2 py-2 align-top">
-                                <RowCell
-                                  row={r}
-                                  col={c}
-                                  uploading={uploading[`${r.row_id}:${c.key}`]}
-                                  heights={cellBoxes(r.row_id, c.key)}
-                                  onHeight={(b, px) => setBox(`${r.row_id}:${c.key}:${b}`, px)}
-                                  width={widthOf(c)}
-                                  onWidth={(px) => setWidth(c.key, px)}
-                                  canRemoveFile={canRemoveFile}
-                                  onChangeCell={changeCell}
-                                  onAttach={attach}
-                                  onOpenFile={openAtt}
-                                  onRemoveFile={setConfirmRemoveFile}
-                                />
-                              </td>
-                            ))}
-                            <td className="border-b border-slate-200" />
-                          </tr>
+                            </article>
+                          </React.Fragment>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    {totals.length > 0 && rows.length > 0 && listWidth > 0 && (
+                      <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2 rounded-2xl border border-sheet-200 bg-sheet-50 px-4 py-3">
+                        <span className="text-[14px] font-semibold text-slate-900">{narrowed ? 'Total of the entries shown' : 'Total'}</span>
+                        {totals.map((c) => (
+                          <span key={c.key} className="text-[13px] text-slate-600">
+                            {c.label}{' '}
+                            <strong className="ml-1 text-[14px] font-semibold tabular-nums text-slate-900">
+                              {showNumber(visibleRows.reduce((n, r) => n + (numberOf(columnMap, r.cells, c.key) || 0), 0))}
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 py-3 text-[13px] text-slate-600">
                   <span>
-                    Showing {rowPage * PAGE_SIZE + 1}–{Math.min(rows.length, (rowPage + 1) * PAGE_SIZE)} of {rows.length} {rows.length === 1 ? 'entry' : 'entries'}
+                    {visibleRows.length ? `Showing ${rowPage * PAGE_SIZE + 1} to ${Math.min(visibleRows.length, (rowPage + 1) * PAGE_SIZE)} of ${visibleRows.length}` : 'Nothing to show'}
+                    {narrowed ? ` (${rows.length} on this page)` : ''}
                   </span>
                   {rowPages > 1 && (
                     <div className="flex items-center gap-2">
-                      <button type="button" disabled={rowPage === 0} onClick={() => setRowPage((p) => p - 1)} aria-label="Previous entries" className={stepBtn}>
+                      <button type="button" disabled={rowPage === 0} onClick={() => {
+                          setRowPage((p) => p - 1);
+                          tableBox.current?.scrollTo({ top: 0 });
+                        }} aria-label="Previous entries" className={stepBtn}>
                         <ChevronLeft className="w-4 h-4" />
                       </button>
                       <span className="tabular-nums">
                         {rowPage + 1} of {rowPages}
                       </span>
-                      <button type="button" disabled={rowPage >= rowPages - 1} onClick={() => setRowPage((p) => p + 1)} aria-label="Next entries" className={stepBtn}>
+                      <button type="button" disabled={rowPage >= rowPages - 1} onClick={() => {
+                          setRowPage((p) => p + 1);
+                          tableBox.current?.scrollTo({ top: 0 });
+                        }} aria-label="Next entries" className={stepBtn}>
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
@@ -1248,19 +1421,20 @@ export const ChecklistTableView: React.FC<{
           )}
         </div>
       ) : null}
+          </div>
         </>
       )}
 
       {/* One entry as a form */}
-      {form && table && section && (
+      {form && table && (
         <>
           <div className="fixed inset-0 z-[84] bg-slate-900/20" onClick={() => setFormRow(null)} />
           <aside className="fixed inset-y-0 right-0 z-[85] w-full max-w-[680px] bg-white shadow-2xl flex flex-col" aria-label="Entry form">
-            <div className="shrink-0 space-y-3 px-5 py-3.5 border-b border-slate-200 bg-teal-50/70">
+            <div className="shrink-0 space-y-3 px-5 py-3.5 border-b border-slate-200 bg-sheet-50/70">
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12px] font-semibold text-teal-700">
-                    {table.name} · entry {formIdx + 1} of {rows.length}
+                  <div className="text-[12px] font-semibold text-sheet-700">
+                    {table.name} · {formIdx + 1} of {rows.length}
                   </div>
                   <div className="text-[15px] font-bold text-slate-800 truncate">{entryLabel(form, formIdx)}</div>
                 </div>
@@ -1278,39 +1452,31 @@ export const ChecklistTableView: React.FC<{
               {sectionPicker([form], 'form-section')}
             </div>
             <div ref={formBox} className="flex-1 overflow-auto px-4 py-4 space-y-3">
-              {section.columns.map((c, ci) => {
-                const prev = section.columns[ci - 1];
+              {[...headCols, ...shownSections.flatMap((x) => x.columns)].map((c, ci, list) => {
+                const prev = list[ci - 1];
+                const band = shownSections.length > 1 && !isHead(c) && c.group && c.group !== prev?.group;
                 return (
-                  <div key={c.key} className="rounded-xl border border-slate-200 p-3">
-                    {c.subgroup && c.subgroup !== prev?.subgroup && <div className="mb-1.5 text-[13px] font-semibold text-slate-900">{c.subgroup}</div>}
-                    {c.lead && c.lead !== prev?.lead && <div className="mb-1.5 text-[13px] text-slate-600">{c.lead}</div>}
-                    <div className="mb-2 flex items-start gap-2 text-[14px] leading-snug">
-                      {c.ref && c.ref !== c.label && <span className={`shrink-0 px-1.5 py-0.5 rounded-md text-[11px] font-bold ${BAND[tint]} ${BAND_TEXT[tint]}`}>{c.ref}</span>}
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900">{c.label}</div>
-                        {c.help && <div className="mt-1 text-[12px] text-slate-500 whitespace-pre-wrap">{c.help}</div>}
+                  <React.Fragment key={c.key}>
+                    {band && <h4 className="pt-2 text-[14px] font-semibold text-sheet-700">{c.group}</h4>}
+                    <div className="rounded-xl border border-slate-200 p-3.5">
+                      {c.subgroup && c.subgroup !== prev?.subgroup && <div className="mb-1.5 text-[13px] font-semibold text-slate-900">{c.subgroup}</div>}
+                      {c.lead && c.lead !== prev?.lead && <div className="mb-1.5 text-[13px] text-slate-600">{c.lead}</div>}
+                      <div className="mb-2 flex items-start gap-2 text-[14px] leading-snug">
+                        {c.ref && c.ref !== c.label && <span className="shrink-0 font-semibold text-sheet-700">{c.ref}</span>}
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900">{c.label}</div>
+                          {c.help && <div className="mt-1 text-[12px] text-slate-500 whitespace-pre-wrap">{c.help}</div>}
+                        </div>
                       </div>
+                      {field(form, c, undefined, true)}
                     </div>
-                    <RowCell
-                      row={form}
-                      col={c}
-                      large
-                      uploading={uploading[`${form.row_id}:${c.key}`]}
-                      heights={cellBoxes(-form.row_id, c.key)}
-                      onHeight={(b, px) => setBox(`${-form.row_id}:${c.key}:${b}`, px)}
-                      canRemoveFile={canRemoveFile}
-                      onChangeCell={changeCell}
-                      onAttach={attach}
-                      onOpenFile={openAtt}
-                      onRemoveFile={setConfirmRemoveFile}
-                    />
-                  </div>
+                  </React.Fragment>
                 );
               })}
             </div>
             <div className="shrink-0 flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200">
               {form.created_by_name && <span className="mr-auto text-[12px] text-slate-500">Added by {form.created_by_name}</span>}
-              {sectionIdx < sections.length - 1 && (
+              {sectionIdx >= 0 && sectionIdx < sections.length - 1 && (
                 <button type="button" onClick={() => goSection(sectionIdx + 1)} className={ghostBtn}>
                   Next section <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1388,12 +1554,13 @@ export const ChecklistTableView: React.FC<{
         <Suspense
           fallback={createPortal(
             <div className="fixed inset-0 z-[90] bg-white flex items-center justify-center gap-2 text-sm text-slate-500">
-              <Loader2 className="w-5 h-5 animate-spin text-emerald-600" /> Opening Excel view...
+              <Loader2 className="w-5 h-5 animate-spin text-sheet-600" /> Opening Excel view...
             </div>,
             document.body
           )}
         >
           <ExcelView
+            statutory
             sub={{ sub_id: sub.sub_id, description: openFile.att.file_name }}
             file={openFile.att}
             clientName={clientName}

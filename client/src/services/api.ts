@@ -29,7 +29,8 @@ api.interceptors.response.use(
       }
       return Promise.reject(error);
     }
-    if (error.response?.status === 401) {
+    // A wrong password on the sign-in page is a 401 too: that one is shown by the form
+    if (error.response?.status === 401 || (error.response?.status === 403 && error.response?.data?.code === 'SESSION_INVALID')) {
       localStorage.removeItem('auditflow_token');
       localStorage.removeItem('auditflow_user');
       if (window.location.pathname !== '/login') {

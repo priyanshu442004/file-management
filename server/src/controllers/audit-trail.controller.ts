@@ -23,6 +23,8 @@ export const listAuditTrail = async (req: AuthenticatedRequest, res: Response): 
         { action: { contains: q, mode: 'insensitive' } },
         { details: { contains: q, mode: 'insensitive' } },
         { entity_type: { contains: q, mode: 'insensitive' } },
+        { ip_address: { contains: q } },
+        { location: { contains: q, mode: 'insensitive' } },
         { actor: { name: { contains: q, mode: 'insensitive' } } },
       ];
     }

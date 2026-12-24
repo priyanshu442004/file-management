@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import api from '../services/api';
-import { Search, Download, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { Search, Download, ChevronLeft, ChevronRight, RotateCcw, MapPin, Globe } from 'lucide-react';
 
 const ACTION_STYLE = (action: string) => {
   if (/DELETE|REMOVE|REJECT/.test(action)) return 'bg-red-50 text-red-700 border-red-200';
@@ -32,6 +32,34 @@ const MODULE_NAMES: Record<string, string> = {
   Workspace: 'Settings',
 };
 const moduleName = (t: string) => MODULE_NAMES[t] || t;
+
+/** Where an action was made from. "Approximate" places come from the IP address. */
+const WhereCell: React.FC<{ log: any }> = ({ log }) => {
+  if (!log.ip_address && !log.location) return <span className="text-slate-400">Not recorded</span>;
+  const device = log.location_source === 'device';
+  const Icon = device ? MapPin : Globe;
+  const hasMap = log.latitude != null && log.longitude != null;
+  return (
+    <div className="space-y-0.5">
+      {log.ip_address && <div className="font-mono text-[12px] text-slate-800 break-all">{log.ip_address}</div>}
+      {log.location && (
+        <div className="flex items-start gap-1 text-[12px] text-slate-600" title={device ? 'Location shared by the user' : 'Approximate place of the IP address'}>
+          <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${device ? 'text-sheet-600' : 'text-slate-400'}`} />
+          <span>
+            {hasMap ? (
+              <a href={`https://www.google.com/maps?q=${log.latitude},${log.longitude}`} target="_blank" rel="noopener noreferrer" className="hover:text-sheet-700 hover:underline">
+                {log.location}
+              </a>
+            ) : (
+              log.location
+            )}
+            {!device && <span className="text-slate-400"> (approx.)</span>}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const AuditTrail: React.FC = () => {
   const [search, setSearch] = useState('');
@@ -88,7 +116,7 @@ export const AuditTrail: React.FC = () => {
       }
       const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const rows = [
-        ['Date & Time', 'User', 'Role', 'Action', 'Module', 'Record ID', 'Details'],
+        ['Date & Time', 'User', 'Role', 'Action', 'Module', 'Record ID', 'IP Address', 'Location', 'Location from', 'Details'],
         ...all.map((l) => [
           new Date(l.timestamp).toLocaleString('en-IN'),
           l.actor?.name,
@@ -96,6 +124,9 @@ export const AuditTrail: React.FC = () => {
           prettyAction(l.action),
           moduleName(l.entity_type),
           l.entity_id,
+          l.ip_address,
+          l.location,
+          l.location_source === 'device' ? 'Shared by the user' : l.location_source === 'ip' ? 'IP address (approximate)' : '',
           l.details,
         ]),
       ];
@@ -143,7 +174,7 @@ export const AuditTrail: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search user, action or details..."
+            placeholder="Search user, action, details, IP or place"
             className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -192,26 +223,27 @@ export const AuditTrail: React.FC = () => {
 
       {/* Log table */}
       <ScrollTable className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
-        <table className="w-full text-xs text-left min-w-[900px]">
+        <table className="w-full text-xs text-left min-w-[1120px]">
           <thead className="bg-slate-100 text-slate-700 font-semibold text-[11px]">
             <tr>
               <th className="py-2.5 px-4 w-44">Date & Time</th>
               <th className="py-2.5 px-3 w-48">User</th>
               <th className="py-2.5 px-3 w-52">Action</th>
               <th className="py-2.5 px-3 w-36">Module</th>
+              <th className="py-2.5 px-3 w-56">IP address and location</th>
               <th className="py-2.5 px-3">Details</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {isLoading ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-slate-500">
+                <td colSpan={6} className="py-10 text-center text-slate-500">
                   Loading audit trail...
                 </td>
               </tr>
             ) : logs.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-slate-500">
+                <td colSpan={6} className="py-10 text-center text-slate-500">
                   No activity matches these filters.
                 </td>
               </tr>
@@ -233,6 +265,9 @@ export const AuditTrail: React.FC = () => {
                   <td className="py-2.5 px-3 text-slate-600">
                     {moduleName(l.entity_type)}
                     {l.entity_id ? <span className="text-slate-400"> #{l.entity_id}</span> : null}
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <WhereCell log={l} />
                   </td>
                   <td className="py-2.5 px-3 text-slate-700 leading-relaxed">{l.details || '—'}</td>
                 </tr>

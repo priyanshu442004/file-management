@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { LocationPrompt } from '../LocationPrompt';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
 
@@ -12,26 +13,29 @@ const PageLoading: React.FC = () => (
 );
 
 const COLLAPSED_KEY = 'auditflow_sidebar_collapsed';
+const WORKSPACE_KEY = 'auditflow_sidebar_collapsed_checklists';
 
 export const Layout: React.FC = () => {
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
+  // The checklist pages have a panel of their own, so the menu starts as icons there
+  const workspace = /^\/engagements\/\d+\/checklist/.test(pathname);
+  const [collapsedAt, setCollapsedAt] = useState(() => ({ page: localStorage.getItem(COLLAPSED_KEY) === '1', workspace: localStorage.getItem(WORKSPACE_KEY) !== '0' }));
+  const collapsed = workspace ? collapsedAt.workspace : collapsedAt.page;
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [pathname]);
 
   // One menu button: hides the labels on a wide screen, opens the menu on a small one
   const toggleMenu = () => {
     if (window.matchMedia('(min-width: 1024px)').matches) {
-      setCollapsed((c) => {
-        localStorage.setItem(COLLAPSED_KEY, c ? '0' : '1');
-        return !c;
-      });
+      localStorage.setItem(workspace ? WORKSPACE_KEY : COLLAPSED_KEY, collapsed ? '0' : '1');
+      setCollapsedAt((c) => ({ ...c, [workspace ? 'workspace' : 'page']: !collapsed }));
     } else setDrawer((d) => !d);
   };
 
   return (
     <div className="h-screen bg-slate-50 flex flex-col overflow-hidden">
       <Navbar onMenu={toggleMenu} />
+      <LocationPrompt />
       <div className="flex flex-1 overflow-hidden">
         <div className="hidden lg:flex">
           <Sidebar collapsed={collapsed} />

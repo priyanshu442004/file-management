@@ -129,6 +129,31 @@ const STATEMENTS = [
    )`,
   `CREATE INDEX IF NOT EXISTS "trial_balance_lines_engagement_id_idx" ON "trial_balance_lines"("engagement_id")`,
   `CREATE INDEX IF NOT EXISTS "trial_balance_lines_working_id_idx" ON "trial_balance_lines"("working_id")`,
+  // Client feedback, 24 Dec 2026: where each action came from, pages the app keeps up to date from the
+  // trial balance, and every trial balance uploaded so far (so it can be used again)
+  `ALTER TABLE "audit_activity_logs" ADD COLUMN IF NOT EXISTS "ip_address" TEXT`,
+  `ALTER TABLE "audit_activity_logs" ADD COLUMN IF NOT EXISTS "location" TEXT`,
+  `ALTER TABLE "audit_activity_logs" ADD COLUMN IF NOT EXISTS "location_source" TEXT`,
+  `ALTER TABLE "audit_activity_logs" ADD COLUMN IF NOT EXISTS "latitude" DOUBLE PRECISION`,
+  `ALTER TABLE "audit_activity_logs" ADD COLUMN IF NOT EXISTS "longitude" DOUBLE PRECISION`,
+  `ALTER TABLE "checklist_tables" ADD COLUMN IF NOT EXISTS "meta" JSONB NOT NULL DEFAULT '{}'`,
+  `CREATE TABLE IF NOT EXISTS "trial_balance_files" (
+     "file_id" SERIAL PRIMARY KEY,
+     "engagement_id" INTEGER REFERENCES "audit_engagements"("engagement_id") ON DELETE SET NULL ON UPDATE CASCADE,
+     "client_id" INTEGER REFERENCES "clients"("client_id") ON DELETE SET NULL ON UPDATE CASCADE,
+     "file_name" TEXT NOT NULL,
+     "cur_label" TEXT NOT NULL,
+     "prev_label" TEXT NOT NULL,
+     "lines" JSONB NOT NULL DEFAULT '[]',
+     "line_count" INTEGER NOT NULL DEFAULT 0,
+     "total_cur" DOUBLE PRECISION,
+     "total_prev" DOUBLE PRECISION,
+     "checksum" TEXT NOT NULL,
+     "uploaded_by" INTEGER,
+     "uploaded_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+   )`,
+  `CREATE INDEX IF NOT EXISTS "trial_balance_files_client_id_idx" ON "trial_balance_files"("client_id")`,
+  `ALTER TABLE "trial_balance_imports" ADD COLUMN IF NOT EXISTS "file_id" INTEGER`,
   // Points never use "Started" any more (Dec 2026): legacy values go back to Not Started
   `UPDATE "sub_checklist_items" SET "status" = 'Not Started' WHERE "status" IN ('Started', 'In Progress')`,
 ];
@@ -140,6 +165,12 @@ export const ensureSchema = (): Promise<void> => {
     ready = (async () => {
       for (const sql of STATEMENTS) await prisma.$executeRawUnsafe(sql);
       // One-time data changes (idempotent). A failure is logged and never blocks the app.
+      try {
+        const { keepExistingTrialBalances } = await import('../controllers/trial-balance.controller');
+        await keepExistingTrialBalances();
+      } catch (err: any) {
+        console.error('[schema-guard] Trial balance history failed:', err?.message || err);
+      }
       try {
         const { restructureStatutoryLibrary } = await import('./statutory-restructure');
         const done = await restructureStatutoryLibrary();

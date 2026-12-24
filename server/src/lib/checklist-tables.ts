@@ -23,8 +23,19 @@ export type TableColumn = {
   kind: 'choice' | 'text' | 'date';
   choices?: string[]; // for 'choice': e.g. Yes / No / N.A.
   comment?: string; // label of the comment box next to a choice
+  role?: 'label' | 'main' | 'serial'; // printed text of the workbook (what the entry is about), not an answer
+  num?: boolean; // amounts
+  fixed?: boolean; // comes from the trial balance: shown, not typed
+  calc?: string; // worked out from the other columns of the entry, e.g. "{c4}-{c5}"
+  pct?: boolean; // shown as a percentage
+  sum?: boolean; // the workbook totals this column
 };
-export type TableDef = { name: string; intro: string[]; columns: TableColumn[] };
+/**
+ * A prefilled entry: values by column key. `_s` section heading, `_p` printed in the workbook,
+ * `_d` the workbook's own values in answer columns (what a rolled-forward copy starts with).
+ */
+export type TableRowSeed = Record<string, any>;
+export type TableDef = { name: string; intro: string[]; columns: TableColumn[]; rows?: TableRowSeed[] };
 
 // ---------------------------------------------------------------------------------------------
 // Minimal .xlsx reader: sheet name -> { rowNumber -> { columnIndex -> text } }
@@ -45,7 +56,42 @@ const colIndex = (letters: string) => {
   return n - 1;
 };
 
-export type SheetGrid = { name: string; hidden: boolean; rows: Map<number, Map<number, string>> };
+const colName = (n: number): string => (n >= 26 ? colName(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + (n % 26));
+/** A shared formula as it reads in another cell: relative references move, $A$1 ones stay. */
+const shiftFormula = (f: string, dr: number, dc: number) =>
+  f.replace(/(\$?)([A-Z]{1,3})(\$?)(\d+)\b/g, (_m, ca, col, ra, row) => `${ca}${ca ? col : colName(Math.max(0, colIndex(col) + dc))}${ra}${ra ? row : Number(row) + dr}`);
+
+export type SheetGrid = {
+  name: string;
+  hidden: boolean;
+  rows: Map<number, Map<number, string>>;
+  /** What the general converter needs beyond the text; keys are "row,col" */
+  bold?: Set<string>;
+  formulas?: Map<string, string>;
+  dates?: Set<string>; // numbers formatted as a date
+  merges?: { r1: number; c1: number; r2: number; c2: number }[];
+  lists?: { r1: number; c1: number; r2: number; c2: number; choices: string[] }[]; // drop-down lists
+};
+
+/** "B3:C10" -> numbers (columns from 0, rows from 1) */
+const parseRange = (ref: string) => {
+  const m = ref.replace(/\$/g, '').match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
+  if (!m) return null;
+  return { c1: colIndex(m[1]), r1: Number(m[2]), c2: colIndex(m[3] || m[1]), r2: Number(m[4] || m[2]) };
+};
+
+/** Bold and date flags of every cell style. */
+const readStyles = (xml: string) => {
+  const block = (tag: string) => xml.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`))?.[1] || '';
+  const fonts = [...block('fonts').matchAll(/<font\b[^>]*?(?:\/>|>([\s\S]*?)<\/font>)/g)].map((m) => /<b\s*\/>|<b\s+val="(1|true)"/.test(m[1] || ''));
+  const custom = new Map<number, string>();
+  for (const m of block('numFmts').matchAll(/<numFmt\b([^>]*)\/>/g)) custom.set(Number(m[1].match(/numFmtId="(\d+)"/)?.[1]), m[1].match(/formatCode="([^"]*)"/)?.[1] || '');
+  const isDate = (id: number) => (id >= 14 && id <= 17) || id === 22 || /[dmy]{2,}/i.test((custom.get(id) || '').replace(/&quot;[\s\S]*?&quot;|\[[^\]]*\]|\\./g, ''));
+  return [...block('cellXfs').matchAll(/<xf\b([^>]*)/g)].map((m) => ({
+    bold: !!fonts[Number(m[1].match(/fontId="(\d+)"/)?.[1] || 0)],
+    date: isDate(Number(m[1].match(/numFmtId="(\d+)"/)?.[1] || 0)),
+  }));
+};
 
 export const readWorkbookGrids = async (buf: Buffer | ArrayBuffer): Promise<SheetGrid[]> => {
   const zip = await JSZip.loadAsync(buf);
@@ -61,6 +107,7 @@ export const readWorkbookGrids = async (buf: Buffer | ArrayBuffer): Promise<Shee
     if (!m) return null;
     return m[1].startsWith('/') ? m[1].slice(1) : `xl/${m[1].replace(/^\.\//, '')}`;
   };
+  const styles = readStyles((await zip.file('xl/styles.xml')?.async('string')) || '');
   const out: SheetGrid[] = [];
   for (const sm of wb.matchAll(/<sheet\b([^>]*)\/?>/g)) {
     const attrs = sm[1];
@@ -70,6 +117,10 @@ export const readWorkbookGrids = async (buf: Buffer | ArrayBuffer): Promise<Shee
     const path = rid ? target(rid) : null;
     const xml = path ? await zip.file(path)?.async('string') : null;
     const rows = new Map<number, Map<number, string>>();
+    const bold = new Set<string>();
+    const dates = new Set<string>();
+    const formulas = new Map<string, string>();
+    const shared$ = new Map<string, { f: string; r: number; c: number }>();
     if (xml) {
       for (const cm of xml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const a = cm[1];
@@ -82,13 +133,46 @@ export const readWorkbookGrids = async (buf: Buffer | ArrayBuffer): Promise<Shee
         else if (t === 'inlineStr') v = textOfSi(inner);
         else v = decodeXml(inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? '');
         v = v.replace(/ /g, ' ').replace(/\r\n?/g, '\n');
-        if (!v.trim()) continue;
         const r = Number(ref[2]);
+        const c = colIndex(ref[1]);
+        const fm = inner.match(/<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/);
+        if (fm) {
+          const si = fm[1].match(/\bsi="(\d+)"/)?.[1];
+          let f = decodeXml(fm[2] || '');
+          if (si && f) shared$.set(si, { f, r, c });
+          else if (si && shared$.has(si)) {
+            const m = shared$.get(si)!;
+            f = shiftFormula(m.f, r - m.r, c - m.c);
+          }
+          formulas.set(`${r},${c}`, f);
+        }
+        if (!v.trim()) continue;
+        const st = styles[Number(a.match(/\bs="(\d+)"/)?.[1] || 0)];
+        if (st?.bold) bold.add(`${r},${c}`);
+        if (st?.date && t !== 's' && t !== 'str' && t !== 'inlineStr') dates.add(`${r},${c}`);
         if (!rows.has(r)) rows.set(r, new Map());
-        rows.get(r)!.set(colIndex(ref[1]), v);
+        rows.get(r)!.set(c, v);
       }
     }
-    out.push({ name, hidden, rows });
+    const merges = [...(xml || '').matchAll(/<mergeCell\b[^>]*ref="([^"]+)"/g)].map((m) => parseRange(m[1])).filter((x): x is NonNullable<typeof x> => !!x);
+    const lists: NonNullable<SheetGrid['lists']> = [];
+    for (const dv of (xml || '').matchAll(/<dataValidation\b([^>]*)>([\s\S]*?)<\/dataValidation>/g)) {
+      if (!/\btype="list"/.test(dv[1])) continue;
+      const f = decodeXml(dv[2].match(/<formula1>([\s\S]*?)<\/formula1>/)?.[1] || '').trim();
+      let choices: string[] = [];
+      if (/^".*"$/.test(f)) choices = f.slice(1, -1).split(',');
+      else {
+        const rg = parseRange(f);
+        if (rg && rg.r2 - rg.r1 < 40) for (let r = rg.r1; r <= rg.r2; r++) for (let c = rg.c1; c <= rg.c2; c++) choices.push(rows.get(r)?.get(c) || '');
+      }
+      choices = Array.from(new Set(choices.map((x) => x.trim()).filter(Boolean).map((x) => (/^n\s*[./]?\s*a\.?$/i.test(x) ? 'N.A.' : x))));
+      if (choices.length < 2 || choices.length > 15 || choices.some((x) => x.length > 50)) continue;
+      for (const ref of (dv[1].match(/\bsqref="([^"]+)"/)?.[1] || '').split(/\s+/)) {
+        const rg = parseRange(ref);
+        if (rg) lists.push({ ...rg, choices });
+      }
+    }
+    out.push({ name, hidden, rows, bold, formulas, dates, merges, lists });
   }
   return out;
 };

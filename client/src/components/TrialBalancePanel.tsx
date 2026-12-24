@@ -37,7 +37,7 @@ export const tbSheetRows = (tb: WorkingItemTb, subId: number): (string | number 
   ];
 };
 
-export const TrialBalancePanel: React.FC<{ tb: WorkingItemTb; onOpenLead?: (subId: number) => void }> = ({ tb, onOpenLead }) => {
+export const TrialBalancePanel: React.FC<{ tb: WorkingItemTb; onOpenLead?: (subId: number) => void; onViewAll?: () => void }> = ({ tb, onOpenLead, onViewAll }) => {
   const [open, setOpen] = useState(false);
   const sections = useMemo(() => {
     const out: { lead: { sub_id: number; description: string } | null; lines: TbLineView[] }[] = [];
@@ -67,6 +67,11 @@ export const TrialBalancePanel: React.FC<{ tb: WorkingItemTb; onOpenLead?: (subI
       </button>
       {open && (
         <div className="px-3.5 pb-3 space-y-3">
+          {onViewAll && (
+            <button type="button" onClick={onViewAll} className="text-[13px] font-semibold text-sheet-700 hover:underline cursor-pointer">
+              View the whole trial balance
+            </button>
+          )}
           {sections.map((s, i) => (
             <div key={i} className="rounded-lg border border-slate-200 bg-white overflow-hidden">
               <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[12px]">
@@ -77,7 +82,7 @@ export const TrialBalancePanel: React.FC<{ tb: WorkingItemTb; onOpenLead?: (subI
                       type="button"
                       onClick={() => onOpenLead?.(s.lead!.sub_id)}
                       className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline cursor-pointer"
-                      title="Open the lead schedule (the figures are on its Trial Balance sheet)"
+                      title="Open the lead schedule"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" /> {s.lead.description}
                     </button>

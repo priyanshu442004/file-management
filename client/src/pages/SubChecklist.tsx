@@ -25,11 +25,12 @@ import { uploadAttachment, formatSize, fetchAttachmentBlob, MAX_ATTACHMENT_BYTES
 import { TrialBalancePanel, WorkingItemTb, tbSheetRows } from '../components/TrialBalancePanel';
 import { ColResizer, useStoredSizes } from '../components/ColumnResize';
 import { ClampText } from '../components/ClampText';
+import { CardGrid, CHIP, Grip, ItemCard, PanelHeader, PanelItem, PanelSearch, ViewToggle, Workspace, useViewMode } from '../components/Workspace';
 import { exportDocx, importDocx } from '../utils/docx';
 import { readSheetRows, namesFromRows, downloadXlsx } from '../utils/sheet';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
-import { procedureHeading, STATUS_STYLE, statusLabel } from '../utils/checklist';
+import { procedureHeading, procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
 import {
   ArrowLeft,
   Lock,
@@ -951,6 +952,12 @@ export const SubChecklist: React.FC = () => {
   const canEditDesc = (s: any) => !s.is_default || canEditDefaults;
   const [excelId, setExcelId] = useState<number | null>(null);
   const [tableId, setTableId] = useState<number | null>(null);
+  /** the Excel copy kept from before a checklist became tables, opened read only */
+  const [oldCopyId, setOldCopyId] = useState<number | null>(null);
+  const [view, setView] = useViewMode();
+  const [detailsId, setDetailsId] = useState<number | null>(null);
+  const [panelSearch, setPanelSearch] = useState('');
+  const [panelReady, setPanelReady] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
   const [menu, setMenu] = useState<MenuState>(null);
   const [confirmMenuDelete, setConfirmMenuDelete] = useState<any | null>(null);
@@ -978,6 +985,12 @@ export const SubChecklist: React.FC = () => {
   const [dragId, setDragId] = useState<number | null>(null);
   const [dragOverId, setDragOverId] = useState<number | null>(null);
   const scrolledRef = useRef<number | null>(null);
+  // The checklist that is open stays in sight in the panel
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>('[data-active="true"]');
+    const box = el?.parentElement;
+    if (el && box && (el.offsetTop < box.scrollTop || el.offsetTop + el.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = el.offsetTop - box.clientHeight / 3;
+  }, [workingId, engParam, panelReady]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1013,6 +1026,7 @@ export const SubChecklist: React.FC = () => {
     () => [...(siblings || [])].filter((w) => !w.is_hidden || w.working_id === workingId).sort(compareWorkingItems),
     [siblings, workingId]
   );
+  useEffect(() => setPanelReady(!!siblings && !!detail), [siblings, detail]);
   const pos = ordered.findIndex((w) => w.working_id === workingId);
   const prev = pos > 0 ? ordered[pos - 1] : null;
   const next = pos >= 0 && pos < ordered.length - 1 ? ordered[pos + 1] : null;
@@ -1289,6 +1303,8 @@ export const SubChecklist: React.FC = () => {
                 disabledReason: 'Only a Partner, Admin or Manager can rename predefined items',
                 onSelect: () => editItem(x),
               },
+              { label: 'Details, files and queries', icon: ClipboardList, onSelect: () => setDetailsId(x.sub_id) },
+              ...(x.item_kind === 'table' && x.has_workbook ? [{ label: 'Open earlier Excel copy', icon: FileSpreadsheet, onSelect: () => setOldCopyId(x.sub_id) }] : []),
               { divider: true as const },
             ]
           : []),
@@ -1383,7 +1399,9 @@ export const SubChecklist: React.FC = () => {
     document.body.style.cursor = '';
   };
   // Pointer-based drag (mouse, touch, pen): the grip captures the pointer, the row under it is the drop target
-  const rowUnderPointer = (y: number): number | null => {
+  const rowUnderPointer = (x: number, y: number): number | null => {
+    const at = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-sub-id]');
+    if (at) return Number(at.dataset.subId);
     for (const el of Array.from(document.querySelectorAll<HTMLElement>('tr[data-sub-id]'))) {
       const r = el.getBoundingClientRect();
       if (y >= r.top && y <= r.bottom) return Number(el.dataset.subId);
@@ -1401,7 +1419,7 @@ export const SubChecklist: React.FC = () => {
     document.body.style.userSelect = 'none';
     const onMove = (ev: PointerEvent) => {
       ev.preventDefault();
-      const r = rowUnderPointer(ev.clientY);
+      const r = rowUnderPointer(ev.clientX, ev.clientY);
       if (r !== null && r !== over) {
         over = r;
         setDragOverId(r);
@@ -1416,7 +1434,7 @@ export const SubChecklist: React.FC = () => {
       if (commit && over !== id) moveTo(id, over);
     };
     const onUp = (ev: PointerEvent) => {
-      const r = rowUnderPointer(ev.clientY);
+      const r = rowUnderPointer(ev.clientX, ev.clientY);
       if (r !== null) over = r;
       finish(true);
     };
@@ -1453,6 +1471,9 @@ export const SubChecklist: React.FC = () => {
   useEffect(() => {
     setEditingId(null);
     setExcelId(null);
+    setTableId(null);
+    setOldCopyId(null);
+    setDetailsId(null);
     setNewPoint('');
     setSelected([]);
     scrolledRef.current = null;
@@ -1590,6 +1611,114 @@ export const SubChecklist: React.FC = () => {
   const performedBy = namesFor(['Performer', 'Performed By'], detail.performer?.name);
   const reviewedBy = namesFor(['Reviewer', 'Reviewed By'], detail.reviewer?.name) || 'Unassigned';
 
+
+  const statutory = !!detail.file_based || /statutory/i.test(detail.engagement?.audit_type?.audit_name || '');
+  const tableText = (s: any) => {
+    const t = s.table_info;
+    if (!t) return 'Table';
+    return `Table · ${t.pages || 0} ${t.pages === 1 ? 'page' : 'pages'} · ${t.entries || 0} ${t.entries === 1 ? 'entry' : 'entries'}`;
+  };
+
+  /** A sub checklist as a card. Everything the table has is on the card, in its menu or under "Details". */
+  const itemCard = (s: any, idx: number) => {
+    const kind: string = s.item_kind;
+    const kids = kind === 'folder' ? childCount(s.sub_id) : 0;
+    const cut = clip?.kind === 'point' && clip.mode === 'cut' && (clip.ids || [clip.id]).includes(s.sub_id);
+    const files = (s.attachments || []).length;
+    const has = (v: string) => !!v && !isBlankHtml(v);
+    const chipCls = 'inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors cursor-pointer';
+    const tools: [string, React.ComponentType<{ className?: string }>, string, boolean][] = [
+      ['Files', Paperclip, files ? String(files) : '', files > 0],
+      ['Observation', ClipboardList, '', has(s.observations_remarks)],
+      ['Query', MessageSquareText, '', has(s.query_comment)],
+      ['Assertion', Tag, '', !!s.assertion],
+    ];
+    return (
+      <ItemCard
+        key={s.sub_id}
+        id={`point-${s.sub_id}`}
+        data-sub-id={s.sub_id}
+        icon={kind === 'folder' ? Folder : kind === 'table' ? Table2 : kind === 'excel' ? FileSpreadsheet : FileText}
+        chip={kind === 'folder' ? CHIP.folder : kind === 'table' ? CHIP.table : kind === 'excel' ? (statutory ? CHIP.table : CHIP.excel) : CHIP.point}
+        refText={[s.sno, s.sub_head].filter(Boolean).join(' · ')}
+        title={
+          <ClampText lines={4}>{kind === 'point' ? <RichTextView value={s.description || ''} /> : s.description}</ClampText>
+        }
+        meta={
+          <>
+            <span>
+              {kind === 'folder'
+                ? `${kids} ${kids === 1 ? 'item' : 'items'}${s.doc_count ? ` · ${s.doc_count} guided ${s.doc_count === 1 ? 'procedure' : 'procedures'}` : ''}`
+                : kind === 'table'
+                ? tableText(s)
+                : kind === 'excel'
+                ? `Excel workbook${s.has_workbook ? ' · saved copy' : s.template || tbLeadIds.has(s.sub_id) ? '' : ' · empty'}`
+                : has(s.procedure_performed)
+                ? 'Procedures performed recorded'
+                : 'Procedure'}
+            </span>
+            {tbLeadIds.has(s.sub_id) && (
+              <span className="inline-flex items-center gap-1 text-sheet-700">
+                <Scale className="h-3.5 w-3.5" /> Trial balance
+              </span>
+            )}
+            {s.is_hidden && (
+              <span className="inline-flex items-center gap-1">
+                <EyeOff className="h-3.5 w-3.5" /> Hidden
+              </span>
+            )}
+            {!s.is_default && <span>Added by {s.creator?.name || 'user'}</span>}
+          </>
+        }
+        footer={
+          <div className="-ml-2 flex flex-wrap items-center gap-x-0.5">
+            {tools.map(([label, Icon, n, on]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setDetailsId(s.sub_id)}
+                title={on ? `${label}: open` : `Add ${label === 'Files' ? 'files' : `${label === 'Observation' || label === 'Assertion' ? 'an' : 'a'} ${label.toLowerCase()}`}`}
+                className={`${chipCls} ${on ? (label === 'Query' ? 'font-medium text-amber-700 hover:bg-amber-50' : 'font-medium text-sheet-700 hover:bg-sheet-50') : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'}`}
+              >
+                <Icon className="h-3.5 w-3.5" /> {label} {n}
+              </button>
+            ))}
+          </div>
+        }
+        status={
+          kind === 'folder' ? (
+            <span title="A folder's status follows the items inside it">
+              <StatusPill value={s.status} />
+            </span>
+          ) : (
+            <StatusSelect value={s.status} large={false} canReview={isReviewer} onChange={(st) => updateMutation.mutate({ subId: s.sub_id, data: { status: st } })} />
+          )
+        }
+        actionLabel={kind === 'folder' || !s.status || s.status === 'Not Started' || isDoneStatus(s.status) ? 'Open' : 'Continue'}
+        selected={selected.includes(s.sub_id)}
+        selectLabel={`Select ${pointLabel(s)}`}
+        highlight={highlightId === s.sub_id}
+        dim={s.is_hidden || dragId === s.sub_id}
+        className={`${cut ? 'outline-dashed outline-2 outline-sheet-400' : ''} ${dragOverId === s.sub_id && dragId !== s.sub_id ? 'outline outline-2 outline-sheet-500' : ''}`}
+        grip={<Grip label={`Move ${pointLabel(s)}`} onPointerDown={(e) => startPointerDrag(e, s.sub_id)} onPrev={() => idx > 0 && moveBy(s.sub_id, -1)} onNext={() => idx < subItems.length - 1 && moveBy(s.sub_id, 1)} />}
+        onOpen={() => openItem(s)}
+        onSelect={() => tick(s.sub_id)}
+        onMenu={(e) => rowMenu(e, s)}
+      />
+    );
+  };
+
+  // The panel at the left: the checklists under the same heading
+  const categoryName = (w: any) => w?.display_category || w?.checklist_item?.phase_category || 'Other Procedures';
+  const hereCategory = detail.display_category || ci.phase_category || 'Other Procedures';
+  const headings = Array.from(new Set(ordered.map(categoryName)));
+  const panelItems = ordered.filter((w) => {
+    const q = panelSearch.trim().toLowerCase();
+    if (!q) return categoryName(w) === hereCategory;
+    return `${w.custom_ref || w.checklist_item?.item_ref || ''} ${w.custom_title || procedureTitle(w.checklist_item?.procedure || '')}`.toLowerCase().includes(q);
+  });
+  const refName = (w: any) => w.custom_ref || w.checklist_item?.item_ref || '';
+  const titleName = (w: any) => w.custom_title || procedureTitle(w.checklist_item?.procedure || '');
 
   const allTicked = subItems.length > 0 && subItems.every((x) => selected.includes(x.sub_id));
   const tick = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
@@ -1751,29 +1880,28 @@ export const SubChecklist: React.FC = () => {
                     </div>
                   ) : s.item_kind === 'table' ? (
                     <div className="flex items-start gap-2">
-                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0">
+                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-sheet-50 border border-sheet-200 text-sheet-700 flex items-center justify-center shrink-0">
                         <Table2 className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
                         <ClampText lines={2} className={`text-slate-900 font-medium leading-snug ${large ? 'text-sm' : ''}`}>
                           {s.description}
                         </ClampText>
-                        <div className="text-[11px] font-semibold text-teal-700">
-                          Table · {s.table_info?.pages || 0} {s.table_info?.pages === 1 ? 'page' : 'pages'} · {s.table_info?.entries || 0}{' '}
-                          {s.table_info?.entries === 1 ? 'entry' : 'entries'}
+                        <div className="text-[11px] font-semibold text-sheet-700">
+                          {tableText(s)}
                         </div>
                       </div>
                     </div>
                   ) : s.item_kind === 'excel' ? (
                     <div className="flex items-start gap-2">
-                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                      <span className={`mt-0.5 w-7 h-7 rounded-lg ${statutory ? 'bg-sheet-50 border-sheet-200 text-sheet-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700'} border flex items-center justify-center shrink-0`}>
                         <FileSpreadsheet className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
                         <ClampText lines={2} className={`text-slate-900 font-medium leading-snug ${large ? 'text-sm' : ''}`}>
                           {s.description}
                         </ClampText>
-                        <div className="text-[11px] font-semibold text-emerald-700">
+                        <div className={`text-[11px] font-semibold ${statutory ? 'text-sheet-700' : 'text-emerald-700'}`}>
                           Excel workbook{s.has_workbook ? ' · saved copy' : s.template || tbLeadIds.has(s.sub_id) ? '' : ' · empty'}
                           {tbLeadIds.has(s.sub_id) && (
                             <span className="ml-1.5 inline-flex items-center gap-0.5 px-1 rounded bg-blue-50 text-blue-700" title="Opens with a Trial Balance sheet holding the imported figures">
@@ -1947,7 +2075,7 @@ export const SubChecklist: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {toast &&
         createPortal(
         <div
@@ -1991,6 +2119,71 @@ export const SubChecklist: React.FC = () => {
         </div>
       </div>
 
+      <Workspace
+        small={
+          <select aria-label="Checklist" value={workingId} onChange={(e) => navigate(checklistPath(engagementId, Number(e.target.value)))} className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-medium text-slate-900">
+            {headings.map((h) => (
+              <optgroup key={h} label={h}>
+                {ordered
+                  .filter((w) => categoryName(w) === h)
+                  .map((w) => (
+                    <option key={w.working_id} value={w.working_id}>
+                      {refName(w)} {titleName(w)}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        }
+        panel={
+          <>
+            <PanelHeader title="Checklists" subtitle={panelSearch.trim() ? `${panelItems.length} found in all headings` : undefined}>
+              {headings.length > 1 && (
+                <select
+                  aria-label="Heading"
+                  value={hereCategory}
+                  onChange={(e) => {
+                    const first = ordered.find((w) => categoryName(w) === e.target.value);
+                    setPanelSearch('');
+                    if (first) navigate(checklistPath(engagementId, first.working_id));
+                  }}
+                  className="h-10 w-full truncate rounded-xl border border-slate-300 bg-white px-3 text-[13px] font-medium text-slate-800 focus:border-sheet-500 focus:outline-none focus:ring-2 focus:ring-sheet-100 cursor-pointer"
+                >
+                  {headings.map((h) => (
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <PanelSearch value={panelSearch} onChange={setPanelSearch} placeholder="Search all checklists" />
+            </PanelHeader>
+            <nav aria-label="Checklists" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5">
+              {panelItems.map((w) => {
+                const on = w.working_id === workingId;
+                const subs = (w.sub_items || []).filter((x: any) => !x.is_hidden && x.item_kind !== 'folder');
+                const d = subs.filter((x: any) => isDoneStatus(x.status)).length;
+                return (
+                  <PanelItem
+                    key={w.working_id}
+                                        data-active={on || undefined}
+                    active={on}
+                    chip={<span className="truncate">{refName(w)}</span>}
+                    title={titleName(w)}
+                    meta={subs.length ? `${d} of ${subs.length} done` : statusLabel(w.status || 'Not Started')}
+                    progress={subs.length ? Math.round((d / subs.length) * 100) : 0}
+                    onOpen={() => {
+                      if (on) return folderId ? openFolder(null) : undefined;
+                      navigate(checklistPath(engagementId, w.working_id));
+                    }}
+                  />
+                );
+              })}
+              {siblings && !panelItems.length && <p className="px-3 py-8 text-center text-[13px] text-slate-500">Nothing matches.</p>}
+            </nav>
+          </>
+        }
+      >
       {/* Check list Details */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-clip">
         <div className="p-5 space-y-4 text-xs">
@@ -2040,9 +2233,9 @@ export const SubChecklist: React.FC = () => {
                 </form>
               ) : (
                 <div className="flex items-start gap-2">
-                  {heading && (
+                  {(heading || procedureTitle(ci.procedure)) && (
                     <ClampText lines={2} className="text-xl font-semibold text-slate-900 leading-snug">
-                      {heading}
+                      {heading || procedureTitle(ci.procedure)}
                     </ClampText>
                   )}
                   {canEditDefaults && (
@@ -2129,6 +2322,12 @@ export const SubChecklist: React.FC = () => {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {view === 'cards' && subItems.length > 0 && (
+              <label className="inline-flex items-center gap-2 text-[13px] text-slate-600 cursor-pointer select-none">
+                <input type="checkbox" checked={allTicked} onChange={() => setSelected(allTicked ? [] : subItems.map((x) => x.sub_id))} className="h-4 w-4 accent-[#0070C0]" /> Select all
+              </label>
+            )}
+            <ViewToggle mode={view} onChange={setView} />
             {canEditDefaults && hiddenCount > 0 && (
               <label className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-slate-600 cursor-pointer select-none">
                 <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} className="accent-blue-600" />
@@ -2300,7 +2499,7 @@ export const SubChecklist: React.FC = () => {
           </div>
         )}
 
-        {!currentFolder && tb && tb.lines.length > 0 && <TrialBalancePanel tb={tb} onOpenLead={(id) => setExcelId(id)} />}
+        {!currentFolder && tb && tb.lines.length > 0 && <TrialBalancePanel tb={tb} onOpenLead={(id) => itemById.get(id) && openItem(itemById.get(id))} onViewAll={() => navigate(`/engagements/${engagementId}/trial-balance`, { state: { from: checklistPath(engagementId, workingId) } })} />}
 
         <div onContextMenu={listMenu}>
           {subItems.length === 0 ? (
@@ -2309,7 +2508,7 @@ export const SubChecklist: React.FC = () => {
               {clip?.kind === 'point' ? ', or right-click here to paste' : ''}.
             </div>
           ) : (
-            <ScrollTable>{renderTable(false)}</ScrollTable>
+            view === 'cards' ? <div className="bg-slate-50/60 p-4" key={`${workingId}-${folderId || 0}`}><CardGrid>{subItems.map(itemCard)}</CardGrid></div> : <ScrollTable>{renderTable(false)}</ScrollTable>
           )}
         </div>
 
@@ -2357,6 +2556,90 @@ export const SubChecklist: React.FC = () => {
         </form>
       </div>
 
+      </Workspace>
+
+      {/* Everything about one item that is not its document: status, assertion, files, observation, query */}
+      {detailsId !== null &&
+        (() => {
+          const s = allItems.find((x) => x.sub_id === detailsId);
+          if (!s) return null;
+          const block = (label: string, body: React.ReactNode) => (
+            <section className="space-y-2 border-b border-slate-100 py-4 last:border-0">
+              <h4 className="text-[13px] font-semibold text-slate-900">{label}</h4>
+              <div className="text-[14px]">{body}</div>
+            </section>
+          );
+          return createPortal(
+            <>
+              <div className="fixed inset-0 z-[70] bg-slate-900/25" onClick={() => setDetailsId(null)} />
+              <aside role="dialog" aria-modal="true" aria-label="Details" className="fixed inset-y-0 right-0 z-[71] flex w-full max-w-[460px] flex-col bg-white shadow-2xl">
+                <div className="flex shrink-0 items-start gap-3 border-b border-slate-200 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] text-slate-500">{[s.sno, s.sub_head].filter(Boolean).join(' · ')}</div>
+                    <h3 className="line-clamp-3 text-[16px] font-semibold leading-snug text-slate-900">{pointName(s)}</h3>
+                  </div>
+                  <button type="button" onClick={() => setDetailsId(null)} aria-label="Close" className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer">
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto px-5">
+                  {block(
+                    'Status',
+                    s.item_kind === 'folder' ? <StatusPill value={s.status} /> : <StatusSelect value={s.status} large={false} canReview={isReviewer} onChange={(st) => updateMutation.mutate({ subId: s.sub_id, data: { status: st } })} />
+                  )}
+                  {block('Files', <WpRefCell subId={s.sub_id} readOnly={false} attachments={s.attachments || []} canRemove={() => isPartner} onChanged={invalidate} onToast={(type, message) => setToast({ type, message })} />)}
+                  {block(
+                    'Observations',
+                    <ModalTextCell
+                      value={s.observations_remarks || ''}
+                      placeholder="Type observations or paste a copied checklist link..."
+                      canEdit
+                      modalTitle="Audit Observation"
+                      modalSubtitle={`#${s.sno} — ${pointName(s)}`}
+                      onSave={(v) => updateMutation.mutate({ subId: s.sub_id, data: { observations_remarks: v } })}
+                    />
+                  )}
+                  {block(
+                    'Query',
+                    <ModalTextCell
+                      value={s.query_comment || ''}
+                      placeholder="Reviewer comment / query..."
+                      canEdit={isReviewer}
+                      emptyText={isReviewer ? 'No query' : 'No query raised'}
+                      modalTitle="Query"
+                      modalSubtitle={`#${s.sno} — ${pointName(s)}`}
+                      onSave={(v) => updateMutation.mutate({ subId: s.sub_id, data: { query_comment: v } })}
+                      footer={
+                        s.query_comment && s.query_user ? (
+                          <p className="text-[12px] text-amber-700">
+                            {s.query_user.name}
+                            {s.query_at ? `, ${new Date(s.query_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
+                          </p>
+                        ) : null
+                      }
+                    />
+                  )}
+                  {block('Assertion', <AssertionCell value={s.assertion || ''} readOnly={false} onSave={(v) => updateMutation.mutate({ subId: s.sub_id, data: { assertion: v } })} />)}
+                </div>
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 px-5 py-3">
+                  <CopyLinkButton path={checklistPath(engagementId, workingId, s.sub_id)} label="Copy link" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailsId(null);
+                      openItem(s);
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-sheet-600 px-4 text-[13px] font-semibold text-white hover:bg-sheet-700 cursor-pointer"
+                  >
+                    Open <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </aside>
+            </>,
+            document.body
+          );
+        })()}
+
       {/* Sheet-style point editor */}
       {editingId !== null &&
         (() => {
@@ -2400,6 +2683,7 @@ export const SubChecklist: React.FC = () => {
               <ExcelView
                 key={sub.sub_id}
                 sub={sub}
+                statutory={statutory}
                 lead={
                   tb && !sub.template && tbLeadIds.has(sub.sub_id)
                     ? {
@@ -2432,7 +2716,7 @@ export const SubChecklist: React.FC = () => {
             <Suspense
               fallback={createPortal(
                 <div className="fixed inset-0 z-[80] bg-slate-50 flex items-center justify-center gap-2 text-sm text-slate-500">
-                  <Loader2 className="w-5 h-5 animate-spin text-teal-600" /> Opening table...
+                  <Loader2 className="w-5 h-5 animate-spin text-sheet-600" /> Opening table...
                 </div>,
                 document.body
               )}
@@ -2446,6 +2730,32 @@ export const SubChecklist: React.FC = () => {
                   invalidate();
                 }}
                 onChanged={() => invalidate()}
+                onToast={(type, message) => setToast({ type, message })}
+                onNotTable={() => {
+                  setTableId(null);
+                  setExcelId(sub.sub_id);
+                }}
+                onOpenWorkbook={() => setOldCopyId(sub.sub_id)}
+              />
+            </Suspense>
+          );
+        })()}
+
+      {/* What the team had in Excel before the checklist became tables */}
+      {oldCopyId !== null &&
+        (() => {
+          const sub = allItems.find((x) => x.sub_id === oldCopyId);
+          if (!sub) return null;
+          return (
+            <Suspense fallback={null}>
+              <ExcelView
+                key={`old-${sub.sub_id}`}
+                sub={sub}
+                statutory
+                readOnly
+                clientName={detail.engagement?.client?.client_name}
+                onClose={() => setOldCopyId(null)}
+                onSaved={() => undefined}
                 onToast={(type, message) => setToast({ type, message })}
               />
             </Suspense>

@@ -14,6 +14,19 @@ export default {
         xs: ['0.8125rem', { lineHeight: '1.2rem' }],
       },
       colors: {
+        // Statutory Excel / table screens and the shared accent: #0070C0
+        sheet: {
+          50: '#eef6fc',
+          100: '#d9ebf8',
+          200: '#b0d5f0',
+          300: '#75b5e3',
+          400: '#3793d3',
+          500: '#117bc7',
+          600: '#0070C0',
+          700: '#005c9e',
+          800: '#004b81',
+          900: '#003a64',
+        },
         audit: {
           50: '#f0f7ff',
           100: '#e0effe',

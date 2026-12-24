@@ -1,14 +1,25 @@
 import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary, isReloading } from './components/ErrorBoundary';
 import { useAuth } from './context/AuthContext';
 import { Layout } from './components/layout/Layout';
 import { Login } from './pages/Login';
 
 // Pages load on demand, so the first visit only downloads the shell and the page being opened
 // A failed download (flaky network) is tried once more before the error boundary takes over
+// While the page is reloading for a new version the loader simply waits: no error flashes up
+const never = new Promise<never>(() => undefined);
+const load = <T,>(loader: () => Promise<T>): Promise<T> =>
+  loader().then(
+    (m) => {
+      if (m) return m;
+      if (isReloading()) return never;
+      throw new Error('Failed to fetch dynamically imported module');
+    },
+    (e) => (isReloading() ? never : Promise.reject(e))
+  );
 const retry = <T,>(loader: () => Promise<T>): Promise<T> =>
-  loader().catch(() => new Promise<T>((resolve, reject) => setTimeout(() => loader().then(resolve, reject), 600)));
+  load(loader).catch(() => new Promise<T>((resolve, reject) => setTimeout(() => load(loader).then(resolve, reject), 600)));
 const named = <K extends string>(loader: () => Promise<Record<K, React.ComponentType<any>>>, name: K) =>
   lazy(() => retry(loader).then((m) => ({ default: m[name] })));
 export const pageLoaders = {
@@ -16,6 +27,7 @@ export const pageLoaders = {
   engagements: () => import('./pages/Engagements'),
   checklist: () => import('./pages/EngagementChecklist'),
   subChecklist: () => import('./pages/SubChecklist'),
+  trialBalance: () => import('./pages/TrialBalance'),
 };
 const ResetPassword = named(() => import('./pages/ResetPassword'), 'ResetPassword');
 const Dashboard = named(pageLoaders.dashboard, 'Dashboard');
@@ -23,6 +35,7 @@ const Clients = named(() => import('./pages/Clients'), 'Clients');
 const Engagements = named(pageLoaders.engagements, 'Engagements');
 const EngagementChecklist = named(pageLoaders.checklist, 'EngagementChecklist');
 const SubChecklist = named(pageLoaders.subChecklist, 'SubChecklist');
+const TrialBalance = named(pageLoaders.trialBalance, 'TrialBalance');
 const WorkingPapers = named(() => import('./pages/WorkingPapers'), 'WorkingPapers');
 const Staff = named(() => import('./pages/Staff'), 'Staff');
 const AuditTrail = named(() => import('./pages/AuditTrail'), 'AuditTrail');
@@ -37,15 +50,21 @@ import {
 import { REDIRECT_KEY } from './utils/links';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, reconnecting } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white text-sm">
-        <div className="flex flex-col items-center space-y-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-          <span>Loading Agarwal & Saxena Session...</span>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
+        <div className="flex flex-col items-center gap-4 text-center px-6">
+          <img src="/logo.png" alt="Agarwal & Saxena" className="h-14 w-auto" />
+          <div className="w-7 h-7 border-2 border-[#0070C0] border-t-transparent rounded-full animate-spin" />
+          <span>{reconnecting ? 'The server is not answering yet. Trying again.' : 'Opening your workspace'}</span>
+          {reconnecting && (
+            <button type="button" onClick={() => window.location.reload()} className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+              Reload
+            </button>
+          )}
         </div>
       </div>
     );
@@ -71,11 +90,11 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 /** /reset-password is only for signed-in users who still have to replace their default password. */
 const ResetPasswordRoute: React.FC = () => {
   const { user, isLoading } = useAuth();
-  if (isLoading) return null;
+  if (isLoading) return <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600">Opening your workspace</div>;
   if (!user) return <Navigate to="/login" replace />;
   if (!user.must_change_password) return <Navigate to="/dashboard" replace />;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-600">Loading</div>}>
       <ResetPassword />
     </Suspense>
   );
@@ -152,6 +171,15 @@ export const App: React.FC = () => {
           element={
             <RoleGuard allowedRoles={ALL_ROLES}>
               <SubChecklist />
+            </RoleGuard>
+          }
+        />
+
+        <Route
+          path="engagements/:engagementId/trial-balance"
+          element={
+            <RoleGuard allowedRoles={ALL_ROLES}>
+              <TrialBalance />
             </RoleGuard>
           }
         />

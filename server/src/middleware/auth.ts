@@ -10,7 +10,7 @@ if (!process.env.JWT_SECRET) {
 export const JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
 
 // While an account still has its default password, only these API calls are allowed
-const PASSWORD_RESET_ALLOWED = ['/api/auth/me', '/api/auth/change-password'];
+const PASSWORD_RESET_ALLOWED = ['/api/auth/me', '/api/auth/change-password', '/api/auth/location'];
 export const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
 
 export interface AuthenticatedRequest extends Request {
@@ -60,18 +60,19 @@ export const authenticateToken = async (
     return;
   }
 
+  let decoded: { user_id: number; email: string; role: UserRole; name: string };
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as {
-      user_id: number;
-      email: string;
-      role: UserRole;
-      name: string;
-    };
+    decoded = jwt.verify(token, JWT_SECRET) as typeof decoded;
+  } catch {
+    res.status(403).json({ error: 'Invalid or expired token.', code: 'SESSION_INVALID' });
+    return;
+  }
 
+  try {
     const user = await lookupUser(decoded.user_id);
 
     if (!user || !user.is_active) {
-      res.status(403).json({ error: 'User account is inactive or not found.' });
+      res.status(403).json({ error: 'User account is inactive or not found.', code: 'SESSION_INVALID' });
       return;
     }
 
@@ -92,7 +93,8 @@ export const authenticateToken = async (
 
     next();
   } catch (err) {
-    res.status(403).json({ error: 'Invalid or expired token.' });
+    // The account could not be checked (database busy): the session itself is still good
+    res.status(503).json({ error: 'The server is busy. Please try again in a moment.' });
     return;
   }
 };

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../services/api';
 import { ClientLogo } from '../components/ClientLogo';
+import { RollForwardPicker, RollForward } from '../components/RollForwardPicker';
 import { useAuth } from '../context/AuthContext';
 import { AuditEngagementDTO, ClientDTO, AuditTypeDTO, UserDTO, MAX_WORKING_DAYS, MANAGEMENT_ROLES, PARTNER_ROLES, hasRole } from '@shared/types';
 import {
@@ -40,6 +41,7 @@ export const Engagements: React.FC = () => {
   const [periodFrom, setPeriodFrom] = useState<string>('');
   const [periodTo, setPeriodTo] = useState<string>('');
   const [backdateReason, setBackdateReason] = useState<string>('');
+  const [rollForward, setRollForward] = useState<RollForward | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -148,6 +150,7 @@ export const Engagements: React.FC = () => {
       setPerformerIds([]);
       setReviewerIds([]);
       setPartnerId('');
+      setRollForward(null);
       setErrorMsg(null);
     },
     onError: (err: any) => {
@@ -199,6 +202,7 @@ export const Engagements: React.FC = () => {
       start_date: startDate,
       end_date: endDate,
       team_members: team,
+      ...(rollForward?.working_ids.length ? { roll_forward: rollForward } : {}),
       period_from: periodFrom || null,
       period_to: periodTo || null,
       ...(isPartner
@@ -428,13 +432,13 @@ export const Engagements: React.FC = () => {
 
       {/* Launch Engagement Modal with Strict 45-Day Period Validation */}
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="!mt-0 fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           {/* Header and footer stay in view; only the form fields scroll */}
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Launch New Audit Engagement"
-            className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full max-h-[calc(100vh-2rem)] flex flex-col text-xs overflow-hidden"
+            className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-3xl w-full max-h-[calc(100vh-2rem)] flex flex-col text-xs overflow-hidden"
           >
             <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <div>
@@ -615,6 +619,8 @@ export const Engagements: React.FC = () => {
                 </div>
               )}
 
+              <RollForwardPicker engagements={engagements || []} clientId={clientId} auditTypeId={auditTypeId} value={rollForward} onChange={setRollForward} />
+
               {/* Team assignment: all staff, multi-select, nothing auto-assigned */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -717,7 +723,7 @@ export const Engagements: React.FC = () => {
       )}
       {/* Partner: Signing & Archival dates modal */}
       {datesEng && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs space-y-4">
             <div className="flex items-center justify-between">
               <div>
@@ -809,7 +815,7 @@ export const Engagements: React.FC = () => {
       )}
       {/* Period of engagement modal */}
       {periodEng && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-6 text-xs space-y-4">
             <div className="flex items-center justify-between">
               <div>

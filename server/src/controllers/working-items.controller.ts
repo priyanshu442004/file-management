@@ -9,7 +9,8 @@ import {
   naturalCompare,
   compareWorkingItems,
 } from '../../../shared/types';
-import { ensureEngagementSubItems } from './sub-checklist.controller';
+import { ensureEngagementSubItems, isStatutoryType } from './sub-checklist.controller';
+import { opensAsTable } from './checklist-tables.controller';
 
 const cleanText = (v: any, max = 300) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -73,6 +74,7 @@ export const listWorkingItems = async (req: AuthenticatedRequest, res: Response)
             status: true,
             item_kind: true,
             parent_sub_id: true,
+            template_id: true,
             is_hidden: true,
             sub_head: true,
             query_comment: true,
@@ -83,6 +85,11 @@ export const listWorkingItems = async (req: AuthenticatedRequest, res: Response)
       },
       orderBy: { checklist_item_id: 'asc' },
     });
+
+    // Statutory library workbooks open as tables (also the ones not opened, so not converted, yet)
+    const eng = await prisma.auditEngagement.findUnique({ where: { engagement_id: engagementId }, select: { audit_type: { select: { audit_name: true } } } });
+    const statutory = isStatutoryType(eng?.audit_type.audit_name || '');
+    for (const it of items) for (const s of it.sub_items) if (opensAsTable(s, statutory)) s.item_kind = 'table';
 
     // Client-side phase mapping & search filter
     let filtered = items.map((item) => {

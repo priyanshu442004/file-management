@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { MAX_WORKING_DAYS, PARTNER_ROLES, hasRole, isDoneStatus } from '../../../shared/types';
+import { rollForward } from './roll-forward.controller';
 import { sendMail, renderMail, APP_URL, MailResult } from '../lib/mailer';
 
 /** Today's date in India (YYYY-MM-DD); back-dated entries are compared against it. */
@@ -155,7 +156,7 @@ export const getEngagementById = async (req: AuthenticatedRequest, res: Response
 
 export const createEngagement = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
-    const { client_id, audit_type_id, start_date, end_date, team_members, signing_date, archival_date, period_from, period_to, backdate_reason } = req.body;
+    const { client_id, audit_type_id, start_date, end_date, team_members, signing_date, archival_date, period_from, period_to, backdate_reason, roll_forward } = req.body;
 
     if (!client_id || !audit_type_id || !start_date || !end_date) {
       res.status(400).json({ error: 'Client, audit type, start date, and end date are required.' });
@@ -200,6 +201,17 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       return;
     }
 
+
+    // Roll forward: checklists of an earlier engagement whose structure this one starts with
+    const rollFrom = parseInt(roll_forward?.engagement_id, 10) || null;
+    const rollIds: number[] = Array.from(new Set((Array.isArray(roll_forward?.working_ids) ? roll_forward.working_ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0)));
+    if (rollFrom && rollIds.length) {
+      const found = await prisma.workingItem.count({ where: { engagement_id: rollFrom, working_id: { in: rollIds } } });
+      if (found !== rollIds.length) {
+        res.status(400).json({ error: 'Some of the checklists chosen for roll forward no longer exist. Choose the engagement again.' });
+        return;
+      }
+    }
 
     // Performers and reviewers are chosen explicitly (multi-select); nothing is auto-assigned
     const members: { user_id: number; role: string }[] = (Array.isArray(team_members) ? team_members : [])
@@ -318,14 +330,38 @@ export const createEngagement = async (req: AuthenticatedRequest, res: Response)
       return eng;
     });
 
+    // The engagement exists from here on: a problem while copying is reported, not thrown away
+    let rolled = 0;
+    let rollError = '';
+    if (rollFrom && rollIds.length) {
+      try {
+        rolled = await rollForward(req.user?.user_id ?? null, rollFrom, newEngagement.engagement_id, rollIds);
+        if (req.user) {
+          await prisma.auditActivityLog.create({
+            data: {
+              actor_id: req.user.user_id,
+              action: 'ROLL_FORWARD',
+              entity_type: 'AuditEngagement',
+              entity_id: newEngagement.engagement_id,
+              details: `Rolled forward the structure of ${rolled} checklist(s) from engagement ${rollFrom}.`,
+            },
+          });
+        }
+      } catch (e: any) {
+        console.error('[roll-forward]', e?.message || e);
+        rollError = ' Some checklists could not be rolled forward; they start from the standard checklist.';
+      }
+    }
+
     const mail = await notifyEngagementTeam(newEngagement.engagement_id, req.user?.user_id);
 
     res.status(201).json({
       success: true,
-      message: `Audit engagement created successfully with ${checklistItems.length} working items.${
+      message: `Audit engagement created successfully with ${checklistItems.length} working items.${rolled ? ` ${rolled} checklist(s) rolled forward.` : ''}${rollError}${
         mail.sent ? ` Assignment email sent to ${mail.recipients} team member(s).` : mail.skipped ? ` Assignment email not sent (${mail.skipped}).` : ''
       }`,
       data: newEngagement,
+      rolled_forward: rolled,
       mail,
     });
   } catch (error: any) {
