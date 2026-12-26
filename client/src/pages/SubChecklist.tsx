@@ -26,8 +26,8 @@ import { TrialBalancePanel, WorkingItemTb, tbSheetRows } from '../components/Tri
 import { ColResizer, useStoredSizes } from '../components/ColumnResize';
 import { ClampText } from '../components/ClampText';
 import { CardGrid, CHIP, Grip, ItemCard, PanelHeader, PanelItem, PanelSearch, ViewToggle, Workspace, useViewMode } from '../components/Workspace';
-import { exportDocx, importDocx } from '../utils/docx';
-import { readSheetRows, namesFromRows, downloadXlsx } from '../utils/sheet';
+import { importDocx } from '../utils/docx';
+import { readSheetRows, namesFromRows } from '../utils/sheet';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { checklistPath } from '../utils/links';
 import { procedureHeading, procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
@@ -52,7 +52,6 @@ import {
   Table2,
   Scale,
   Loader2,
-  Download,
   GripVertical,
   Tag,
   Save,
@@ -70,7 +69,6 @@ import {
   Eye,
   EyeOff,
   Upload,
-  FileDown,
   FileUp,
   ListPlus,
   Sheet,
@@ -480,7 +478,7 @@ const WpRefCell: React.FC<{
     }
   };
 
-  // Opens the file in a preview window first; Download is in its header
+  // Opens the file in a preview window
   const open = (a: WpAttachment) => setPreview(a);
   const previewModal = preview && (
     <AttachmentPreview
@@ -491,24 +489,6 @@ const WpRefCell: React.FC<{
       onClose={() => setPreview(null)}
     />
   );
-
-  const download = async (a: WpAttachment) => {
-    try {
-      setBusyId(a.attachment_id);
-      const url = URL.createObjectURL(await fetchAttachmentBlob(a.attachment_id));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = a.file_name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    } catch {
-      onToast('error', `Could not download ${a.file_name}.`);
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const remove = async (a: WpAttachment) => {
     try {
@@ -546,14 +526,6 @@ const WpRefCell: React.FC<{
           </button>
           <span className="text-slate-400 shrink-0">{formatSize(a.file_size)}</span>
           <span className="ml-auto flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => download(a)}
-              aria-label={`Download ${a.file_name}`}
-              className="text-slate-400 hover:text-blue-700 cursor-pointer"
-            >
-              <Download className="w-3 h-3" />
-            </button>
             {!readOnly && canRemove(a) && (
               <button
                 type="button"
@@ -615,7 +587,6 @@ const WpRefCell: React.FC<{
 };
 
 const splitAssertions = (v: string) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
-const escapeText = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
 
 /** Name of a point for titles: "Sub-Head — procedure", plain text. */
 export const pointName = (s: any) => {
@@ -655,7 +626,7 @@ const StatusList: React.FC<{ value: string; current: string; canReview: boolean;
 /**
  * Word-style editor for one sub checklist point: Sub-Head, Audit Procedure and Procedures Performed
  * on a page, with the client as the title. Assertions, attachments and status sit in the status bar
- * as compact dropdowns. Import / download Word; an empty point can switch to Excel (and an empty workbook back to Word).
+ * as compact dropdowns. Word files can be imported; an empty point can switch to Excel (and an empty workbook back to Word).
  */
 const SubPointEditor: React.FC<{
   sub: any;
@@ -754,26 +725,6 @@ const SubPointEditor: React.FC<{
   });
 
   const htmlOf = (key: string, stored: string) => (valsRef.current[key] !== undefined ? valsRef.current[key] : toEditorHtml(stored || ''));
-  const download = async () => {
-    try {
-      const head = valsRef.current.sub_head !== undefined ? valsRef.current.sub_head : sub.sub_head || '';
-      await exportDocx({
-        title: clientName,
-        subtitle: `${detailTitle(sub)}`,
-        fileName: `${clientName} - ${pointName(sub)}`.slice(0, 100),
-        sections: [
-          { heading: 'Sub-Head', html: escapeText(head) },
-          { heading: 'Audit Procedure', html: htmlOf('description', sub.description) },
-          { heading: 'Procedures Performed', html: htmlOf('procedure_performed', sub.procedure_performed) },
-          { heading: 'Assertions', html: escapeText(assertions.join(', ')) },
-          ...(sub.observations_remarks ? [{ heading: 'Audit Observations', html: toEditorHtml(sub.observations_remarks) }] : []),
-        ],
-      });
-    } catch {
-      onToast('error', 'Could not create the Word file.');
-    }
-  };
-
   const toggle = (a: string) => setAssertions((d) => (d.includes(a) ? d.filter((x) => x !== a) : [...d, a]));
   const extras = assertions.filter((d) => !(AUDIT_ASSERTIONS as readonly string[]).includes(d));
   const stStyle = STATUS_STYLE[status] || STATUS_STYLE['Not Started'];
@@ -807,7 +758,6 @@ const SubPointEditor: React.FC<{
             return '';
           }
         }}
-        onDownload={download}
         onSwitchToExcel={
           onSwitchToExcel
             ? () => onSwitchToExcel(!isBlankHtml(htmlOf('procedure_performed', sub.procedure_performed)))
@@ -933,8 +883,6 @@ const SubPointEditor: React.FC<{
     </>
   );
 };
-const detailTitle = (s: any) => pointName(s);
-
 
 export const SubChecklist: React.FC = () => {
   const { engagementId: engParam, workingId: wiParam } = useParams();
@@ -1497,7 +1445,7 @@ export const SubChecklist: React.FC = () => {
   // New items: Word points by default, Excel workbooks in the statutory (file based) checklists
   const addKind: 'point' | 'excel' | 'folder' = newKind || (detail?.file_based ? 'excel' : 'point');
 
-  // ---------------- Excel: list import, working paper template ----------------
+  // ---------------- Excel: list import, working paper upload ----------------
   const importNames = async (f: File) => {
     try {
       const names = namesFromRows(await readSheetRows(f));
@@ -1514,22 +1462,12 @@ export const SubChecklist: React.FC = () => {
       setToast({ type: 'error', message: err?.message || 'Could not read that file.' });
     }
   };
-  const WP_HEAD = ['S No', 'Sub-Head', 'Audit Procedure', 'Procedures Performed', 'Assertion', 'Audit Observations'];
-  const downloadTemplate = async () => {
-    const plain = (v: string) => htmlToText(v || '').replace(/\s+/g, ' ').trim();
-    const rows = levelItems
-      .filter((x) => x.item_kind === 'point' && !x.is_hidden)
-      .map((x) => [x.sno, x.sub_head || '', plain(x.description), plain(x.procedure_performed), x.assertion || '', plain(x.observations_remarks)]);
-    const name = `${detail?.engagement?.client?.client_name || 'Client'} - ${detail?.heading || 'Working paper'}`;
-    await downloadXlsx([WP_HEAD, ...rows], name, { sheetName: 'Working paper', widths: [7, 28, 60, 60, 24, 40] });
-    setToast({ type: 'success', message: 'Template downloaded. Fill it in Excel and upload it back.' });
-  };
   const uploadTemplate = async (f: File) => {
     try {
       const rows = await readSheetRows(f);
       const hi = rows.findIndex((r) => r.some((c) => /audit\s*procedure/i.test(c || '')));
       if (hi < 0) {
-        setToast({ type: 'error', message: 'This is not the working paper template: the "Audit Procedure" column is missing.' });
+        setToast({ type: 'error', message: 'This is not a working paper: the "Audit Procedure" column is missing.' });
         return;
       }
       const head = rows[hi].map((c) => (c || '').toLowerCase().replace(/[^a-z]/g, ''));
@@ -2376,15 +2314,9 @@ export const SubChecklist: React.FC = () => {
                         run: () => namesRef.current?.click(),
                       },
                       {
-                        icon: FileDown,
-                        label: 'Download working paper template',
-                        hint: 'S No, Sub-Head, Audit Procedure, Procedures Performed, Assertion, Observations, filled with this list.',
-                        run: downloadTemplate,
-                      },
-                      {
                         icon: FileUp,
                         label: 'Upload completed working paper',
-                        hint: 'Rows with an S No update that point; rows without one are added.',
+                        hint: 'Columns: S No, Sub-Head, Audit Procedure, Procedures Performed, Assertion, Audit Observations. Rows with an S No update that point; rows without one are added.',
                         run: () => wpRef.current?.click(),
                       },
                     ].map((m) => (
@@ -2788,7 +2720,7 @@ export const SubChecklist: React.FC = () => {
       <ConfirmDialog
         open={!!confirmToExcel}
         title="Switch to Excel?"
-        message="The Word text in Procedures Performed will be lost when this becomes an Excel workbook. Download it as Word first if you need it."
+        message="The Word text in Procedures Performed will be lost when this becomes an Excel workbook. Copy it somewhere else first if you need it."
         confirmLabel="Switch to Excel and discard the text"
         danger
         onCancel={() => setConfirmToExcel(null)}

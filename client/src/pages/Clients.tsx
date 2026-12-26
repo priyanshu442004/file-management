@@ -5,7 +5,7 @@ import api from '../services/api';
 import { ClientLogo } from '../components/ClientLogo';
 import { useAuth } from '../context/AuthContext';
 import { MANAGEMENT_ROLES, hasRole, canRemove, INCORPORATION_TYPES, constitutionRole } from '@shared/types';
-import { openProtectedFile } from '../utils/links';
+import { AttachmentPreview } from '../components/AttachmentPreview';
 import {
   Building2,
   Plus,
@@ -137,6 +137,7 @@ export const Clients: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [viewingDoc, setViewingDoc] = useState<any | null>(null);
   const [editing, setEditing] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1008,7 +1009,7 @@ export const Clients: React.FC = () => {
                           </span>
                           <button
                             type="button"
-                            onClick={() => openProtectedFile(`/client-documents/${d.document_id}/download`, d.file_name)}
+                            onClick={() => setViewingDoc(d)}
                             className="truncate text-blue-700 hover:underline cursor-pointer"
                           >
                             {d.file_name}
@@ -1099,6 +1100,14 @@ export const Clients: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      {viewingDoc && (
+        <AttachmentPreview
+          name={viewingDoc.file_name}
+          mime={viewingDoc.mime_type}
+          load={async () => (await api.get(`/client-documents/${viewingDoc.document_id}/download`, { responseType: 'blob' })).data}
+          onClose={() => setViewingDoc(null)}
+        />
       )}
     </div>
   );

@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, X, Loader2, AlertCircle, FileText, Maximize2, Minimize2 } from 'lucide-react';
-import { saveBlob } from '../utils/docx';
+import { X, Loader2, AlertCircle, FileText, Maximize2, Minimize2 } from 'lucide-react';
 import { sanitizeHtml } from './RichText';
 import { parseCsv } from '../utils/sheet';
 
 /**
- * Opens an attached file inside the app first (images, PDF, video / audio, text and CSV, Word,
- * Excel), with Download in the header. Files that cannot be shown offer the download only.
+ * Opens an attached file inside the app (images, PDF, video / audio, text and CSV, Word, Excel).
+ * View only: the product has no download options.
  */
 
 type Kind = 'image' | 'pdf' | 'video' | 'audio' | 'text' | 'csv' | 'docx' | 'xlsx' | 'other';
@@ -50,7 +49,6 @@ export const AttachmentPreview: React.FC<{
   onClose: () => void;
 }> = ({ name, mime, sizeText, load, onClose }) => {
   const kind = kindOf(name, mime);
-  const [blob, setBlob] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [content, setContent] = useState<React.ReactNode>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +63,6 @@ export const AttachmentPreview: React.FC<{
         if (!alive) return;
         // PDFs and media need the right type for the browser viewer
         if (kind === 'pdf' && b.type !== 'application/pdf') b = new Blob([b], { type: 'application/pdf' });
-        setBlob(b);
         if (['image', 'pdf', 'video', 'audio'].includes(kind)) {
           objectUrl = URL.createObjectURL(b);
           setUrl(objectUrl);
@@ -117,14 +114,6 @@ export const AttachmentPreview: React.FC<{
     return () => document.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
-  const download = async () => {
-    try {
-      saveBlob(blob || (await load()), name);
-    } catch {
-      setError('The file could not be downloaded.');
-    }
-  };
-
   const loading = !error && !url && !content && kind !== 'other';
 
   return createPortal(
@@ -146,13 +135,6 @@ export const AttachmentPreview: React.FC<{
           </div>
           <button
             type="button"
-            onClick={download}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Download
-          </button>
-          <button
-            type="button"
             onClick={() => setFull((f) => !f)}
             title={full ? 'Exit full screen' : 'Full screen'}
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white cursor-pointer"
@@ -168,7 +150,6 @@ export const AttachmentPreview: React.FC<{
             <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-600 p-6 text-center">
               <AlertCircle className="w-8 h-8 text-red-500" />
               {error}
-              <span className="text-xs text-slate-500">You can still download the file.</span>
             </div>
           ) : loading ? (
             <div className="h-full flex items-center justify-center gap-2 text-sm text-slate-500">
@@ -179,14 +160,14 @@ export const AttachmentPreview: React.FC<{
               <img src={url} alt={name} className="max-w-full max-h-[85vh] object-contain shadow bg-white" />
             </div>
           ) : kind === 'pdf' && url ? (
-            <iframe title={name} src={url} className="w-full h-full bg-white" />
+            <iframe title={name} src={`${url}#toolbar=0`} className="w-full h-full bg-white" />
           ) : kind === 'video' && url ? (
             <div className="h-full flex items-center justify-center p-4 bg-black">
-              <video src={url} controls className="max-w-full max-h-full" />
+              <video src={url} controls controlsList="nodownload" className="max-w-full max-h-full" />
             </div>
           ) : kind === 'audio' && url ? (
             <div className="h-full flex items-center justify-center p-4">
-              <audio src={url} controls />
+              <audio src={url} controls controlsList="nodownload" />
             </div>
           ) : content ? (
             <div className="m-4 sm:mx-auto sm:my-6 max-w-[1000px] bg-white border border-slate-200 shadow-sm rounded px-6 sm:px-10 py-8">{content}</div>
@@ -194,9 +175,6 @@ export const AttachmentPreview: React.FC<{
             <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-600 p-6 text-center">
               <FileText className="w-10 h-10 text-slate-300" />
               This type of file cannot be shown in the browser.
-              <button type="button" onClick={download} className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer">
-                <Download className="w-3.5 h-3.5" /> Download {name}
-              </button>
             </div>
           )}
         </div>

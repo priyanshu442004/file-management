@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import api from '../services/api';
-import { BookOpenCheck, Download, Eye, FileText, Loader2, X, AlertCircle } from 'lucide-react';
+import { AttachmentPreview } from './AttachmentPreview';
+import { BookOpenCheck, Eye, FileText, Loader2, X, AlertCircle } from 'lucide-react';
 
 /**
  * Guided Audit Procedures: the Word files of a checklist row (or of one of its folders), shown as
- * they are. Users can only view or download them.
+ * they are. Users can only view them.
  */
 
 type Doc = { file_id: number; name: string; file_size?: number | null; has_view: boolean };
@@ -14,23 +15,10 @@ type Doc = { file_id: number; name: string; file_size?: number | null; has_view:
 const fmtSize = (n?: number | null) => (!n ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const ext = (name: string) => (name.split('.').pop() || '').toUpperCase();
 
-export const downloadLibraryFile = async (fileId: number, name: string) => {
-  const blob = (await api.get(`/checklist-files/${fileId}/file?download=1`, { responseType: 'blob' })).data as Blob;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-};
-
 /** Full-screen read-only viewer (the PDF rendering of the Word file). */
 const DocViewer: React.FC<{ doc: Doc; onClose: () => void }> = ({ doc, onClose }) => {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let revoke: string | null = null;
@@ -41,7 +29,7 @@ const DocViewer: React.FC<{ doc: Doc; onClose: () => void }> = ({ doc, onClose }
         revoke = URL.createObjectURL(blob);
         setUrl(revoke);
       } catch {
-        setError('This document could not be opened. You can still download it.');
+        setError('This document could not be opened.');
       }
     })();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -62,18 +50,6 @@ const DocViewer: React.FC<{ doc: Doc; onClose: () => void }> = ({ doc, onClose }
           </h3>
           <p className="text-[11px] text-blue-100/80">Guided Audit Procedure · view only</p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await downloadLibraryFile(doc.file_id, doc.name).catch(() => setError('Download failed.'));
-            setBusy(false);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-800 text-xs font-bold hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
-        >
-          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Download {ext(doc.name)}
-        </button>
         <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">
           <X className="w-4 h-4" />
         </button>
@@ -88,7 +64,7 @@ const DocViewer: React.FC<{ doc: Doc; onClose: () => void }> = ({ doc, onClose }
             <Loader2 className="w-5 h-5 animate-spin" /> Opening document...
           </div>
         ) : (
-          <iframe title={doc.name} src={`${url}#toolbar=1&view=FitH`} className="w-full h-full border-0 bg-white" />
+          <iframe title={doc.name} src={`${url}#toolbar=0&view=FitH`} className="w-full h-full border-0 bg-white" />
         )}
       </div>
     </div>,
@@ -105,8 +81,6 @@ export const GuidedDocsDialog: React.FC<{
   onClose: () => void;
 }> = ({ workingId, checklistItemId, folderId, folderName, onClose }) => {
   const [viewing, setViewing] = useState<Doc | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { data: docs, isLoading } = useQuery<Doc[]>({
     queryKey: ['guidedDocs', workingId, checklistItemId, folderId],
     queryFn: async () =>
@@ -140,14 +114,13 @@ export const GuidedDocsDialog: React.FC<{
               </div>
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900">Guided Audit Procedures</h3>
-                <p className="text-[12px] text-slate-500 truncate">{folderName ? `In ${folderName}` : 'Word documents for this checklist'} · view or download</p>
+                <p className="text-[12px] text-slate-500 truncate">{folderName ? `In ${folderName}` : 'Word documents for this checklist'} · view only</p>
               </div>
             </div>
             <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
-          {error && <div className="mx-5 mt-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">{error}</div>}
           <div className="flex-1 min-h-0 overflow-y-auto p-3">
             {isLoading ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -171,25 +144,11 @@ export const GuidedDocsDialog: React.FC<{
                     </div>
                     <button
                       type="button"
-                      disabled={!d.has_view}
-                      title={d.has_view ? 'View' : 'No preview available — download to open'}
+                      title="View"
                       onClick={() => setViewing(d)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-[12px] font-semibold hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-[12px] font-semibold hover:bg-blue-100 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" /> View
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === d.file_id}
-                      onClick={async () => {
-                        setBusyId(d.file_id);
-                        setError(null);
-                        await downloadLibraryFile(d.file_id, d.name).catch(() => setError(`Could not download ${d.name}.`));
-                        setBusyId(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-[12px] font-semibold hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                    >
-                      {busyId === d.file_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Download
                     </button>
                   </li>
                 ))}
@@ -198,7 +157,16 @@ export const GuidedDocsDialog: React.FC<{
           </div>
         </div>
       </div>
-      {viewing && <DocViewer doc={viewing} onClose={() => setViewing(null)} />}
+      {viewing?.has_view && <DocViewer doc={viewing} onClose={() => setViewing(null)} />}
+      {/* No PDF rendering stored: show the file itself */}
+      {viewing && !viewing.has_view && (
+        <AttachmentPreview
+          name={viewing.name}
+          sizeText={fmtSize(viewing.file_size)}
+          load={async () => (await api.get(`/checklist-files/${viewing.file_id}/file`, { responseType: 'blob' })).data}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </>,
     document.body
   );

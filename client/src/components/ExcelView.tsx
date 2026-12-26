@@ -2,15 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Workbook } from '@fortune-sheet/react';
 import '@fortune-sheet/react/dist/index.css';
-import { transformExcelToFortune, transformFortuneToExcel } from '@corbe30/fortune-excel';
+import { transformExcelToFortune } from '@corbe30/fortune-excel';
 import * as feConstants from '@corbe30/fortune-excel/dist/common/constant';
 import * as feEmf from '@corbe30/fortune-excel/dist/common/emf';
 import JSZip from 'jszip';
 import { LEAD_SHEET, LeadInfo, buildLeadSheet, refreshLeadSheet, showIndianFigures } from '../utils/leadSchedule';
 import api from '../services/api';
 import { ConfirmDialog } from './ContextMenu';
-import { Download, FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, ChevronDown, RotateCcw, Upload } from 'lucide-react';
-import { exportDocx } from '../utils/docx';
+import { FileSpreadsheet, FileText, Loader2, Save, X, AlertCircle, RotateCcw, Upload } from 'lucide-react';
 import { parseCsv } from '../utils/sheet';
 import { useExcelKeys } from './excelKeys';
 
@@ -19,7 +18,7 @@ const WORD_BLUE = '#2b579a';
 /**
  * Excel view of a workbook point (Statutory Audit / BGJC library). Opens the engagement's saved copy,
  * or the library template until the first save. Works like Excel: toolbar, formula bar, right-click
- * menu, sheet tabs. Saved as gzipped sheet JSON (lossless for the app); Download exports .xlsx.
+ * menu, sheet tabs. Saved as gzipped sheet JSON (lossless for the app).
  */
 
 /** An Excel / CSV file attached to a table cell: edits are kept as a working copy beside it. */
@@ -34,7 +33,7 @@ type Props = {
   /** trial balance figures for a lead schedule the app builds itself (no file in the library) */
   lead?: LeadInfo | null;
   canReview?: boolean;
-  /** statutory engagements: blue (#0070C0) screens, no Excel download */
+  /** statutory engagements: blue (#0070C0) screens */
   statutory?: boolean;
   /** only to look at: the copy kept from before a checklist became tables */
   readOnly?: boolean;
@@ -162,8 +161,8 @@ const cleanSheets = (sheets: any[]) => {
  * fortune-excel's reader slows down sharply with the number of cells, and some templates carry
  * formatting on tens of thousands of empty cells (whole rows styled out to column XFD): one 300 KB
  * lead schedule took minutes and froze the tab. Before handing a workbook over, drop empty cells
- * and rows far outside the area actually used. Only the copy being opened changes; Download
- * original still serves the file as it is.
+ * and rows far outside the area actually used. Only the copy being opened changes;
+ * the stored file stays as it is.
  */
 const colNum = (letters: string) => {
   let n = 0;
@@ -459,7 +458,7 @@ export const DocumentSheet: React.FC<{ sheet: any }> = ({ sheet }) => {
     </div>
   );
 };
-const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref<HTMLDivElement> }> = ({ sheets, title, pageRef }) => {
+const DocumentView: React.FC<{ sheets: any[]; title: string }> = ({ sheets, title }) => {
   const visible = sheets.filter((s) => !(s?.hide === 1 || s?.hide === '1'));
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-[#e7e9ee]">
@@ -471,7 +470,7 @@ const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-auto">
-      <div ref={pageRef} className="word-page mx-auto my-6 w-[calc(100%-24px)] max-w-[1100px] bg-white shadow-md border border-slate-300 px-8 py-7">
+      <div className="word-page mx-auto my-6 w-[calc(100%-24px)] max-w-[1100px] bg-white shadow-md border border-slate-300 px-8 py-7">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-5">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900 break-words">{title}</h2>
@@ -497,17 +496,6 @@ const DocumentView: React.FC<{ sheets: any[]; title: string; pageRef?: React.Ref
   );
 };
 
-const saveBlob = (blob: Blob, name: string) => {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-};
-
 const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, readOnly, clientName, onSwitchToWord, onClose, onSaved, onToast }) => {
   const ref = useRef<any>(null);
   const [sheets, setSheets] = useState<any[] | null>(null);
@@ -517,12 +505,10 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, re
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState<null | 'close' | 'reset'>(null);
-  const [dlOpen, setDlOpen] = useState(false);
   // Snapshot of the sheets shown in the read-only Word view; null = Excel view
   const [docSheets, setDocSheets] = useState<any[] | null>(null);
   const loadedAt = useRef(0);
   const touched = useRef(false);
-  const pageRef = useRef<HTMLDivElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const [pendingImport, setPendingImport] = useState<{ name: string; sheets: any[] } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -730,35 +716,6 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, re
     }
   };
 
-  const downloadXlsx = async () => {
-    setDlOpen(false);
-    try {
-      const blob = await transformFortuneToExcel(ref, 'xlsx' as any, false);
-      saveBlob(blob, `${fileBase}.xlsx`);
-    } catch {
-      onToast('error', 'Could not create the Excel file.');
-    }
-  };
-  const downloadOriginal = async () => {
-    setDlOpen(false);
-    if (file) {
-      try {
-        const blob = (await api.get(`/sub-items/attachments/${file.attachment_id}/file?download=1`, { responseType: 'blob' })).data;
-        saveBlob(blob, file.file_name);
-      } catch {
-        onToast('error', 'Could not download the original file.');
-      }
-      return;
-    }
-    if (!sub.template) return;
-    try {
-      const blob = (await api.get(`/checklist-files/${sub.template.file_id}/file?download=1`, { responseType: 'blob' })).data;
-      saveBlob(blob, sub.template.name);
-    } catch {
-      onToast('error', 'Could not download the original file.');
-    }
-  };
-
   // Ctrl + S saves
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -813,16 +770,6 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, re
     }
     setDocSheets(now);
   };
-  const downloadWord = async () => {
-    setDlOpen(false);
-    try {
-      const html = pageRef.current?.querySelector('[data-doc-body]')?.innerHTML || '';
-      await exportDocx({ title: clientName || title, subtitle: clientName ? title : undefined, sections: [{ html }], fileName: fileBase });
-    } catch {
-      onToast('error', 'Could not create the Word file.');
-    }
-  };
-
   const leave = () => {
     if (dirty && !readOnly && !sameAsBaseline()) setConfirmClose('close');
     else onClose();
@@ -908,44 +855,6 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, re
         </button>
         )}
 
-        {/* Statutory workbooks are not downloaded as Excel; the Word view still can be */}
-        {(!statutory || docSheets !== null) && (
-        <div className="relative">
-          <button
-            type="button"
-            disabled={!sheets}
-            onClick={() => setDlOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Download <ChevronDown className="w-3 h-3" />
-          </button>
-          {dlOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setDlOpen(false)} />
-              <div className="absolute right-0 mt-1 z-20 w-64 bg-white text-slate-700 rounded-xl border border-slate-200 shadow-xl p-1.5 text-xs">
-                {!statutory && (
-                <button type="button" onClick={downloadXlsx} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
-                  <div className="font-semibold">Current workbook (.xlsx)</div>
-                  <div className="text-[10px] text-slate-500">Everything on screen, including unsaved edits</div>
-                </button>
-                )}
-                {docSheets !== null && (
-                  <button type="button" onClick={downloadWord} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 cursor-pointer">
-                    <div className="font-semibold">Word document (.docx)</div>
-                    <div className="text-[10px] text-slate-500">The document view, as a Word file</div>
-                  </button>
-                )}
-                {!statutory && (sub.template || file) && (
-                  <button type="button" onClick={downloadOriginal} className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 cursor-pointer">
-                    <div className="font-semibold truncate">{file ? 'Original file (as uploaded)' : 'Original template'}</div>
-                    <div className="text-[10px] text-slate-500 truncate">{file ? file.file_name : sub.template.name}</div>
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-        )}
         {!readOnly && source === 'saved' && (sub.template || file) && (
           <button
             type="button"
@@ -1041,7 +950,7 @@ const ExcelView: React.FC<Props> = ({ sub, file, extraSheet, lead, statutory, re
                 {hint}
               </div>
             )}
-            {docSheets !== null && <DocumentView sheets={docSheets} title={title} pageRef={pageRef} />}
+            {docSheets !== null && <DocumentView sheets={docSheets} title={title} />}
           </div>
         )}
       </div>

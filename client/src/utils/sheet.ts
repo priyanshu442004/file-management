@@ -1,20 +1,14 @@
 /**
- * Minimal spreadsheet reading and writing for list imports and working paper templates:
- * the first sheet of an .xlsx, or a .csv, as rows of text; and a plain .xlsx writer.
+ * Minimal spreadsheet reading for list imports and working paper uploads:
+ * the first sheet of an .xlsx, or a .csv, as rows of text.
  */
 import JSZip from 'jszip';
-import { saveBlob, safeFileName } from './docx';
 
 const colIndex = (ref: string) => {
   const letters = ref.replace(/\d+/g, '');
   let n = 0;
   for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
   return n - 1;
-};
-const colLetter = (i: number) => {
-  let s = '';
-  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
 };
 const decodeXml = (s: string) =>
   s
@@ -24,7 +18,6 @@ const decodeXml = (s: string) =>
     .replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
     .replace(/&amp;/g, '&');
-const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const textOfSi = (si: string) => Array.from(si.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)).map((m) => decodeXml(m[1])).join('');
 
 /** CSV (comma, semicolon or tab separated, quoted fields) -> rows. */
@@ -111,51 +104,4 @@ export const namesFromRows = (rows: string[][]): string[] => {
   const names = rows.map((r) => (r[col] || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (names.length > 1 && /^(s\.?\s*no\.?|name|names|title|checklist|sub[\s-]?checklist|particulars?|description|audit procedure)s?$/i.test(names[0])) names.shift();
   return names;
-};
-
-/** Writes rows to a one-sheet .xlsx (bold header row, sensible column widths, wrapped text). */
-export const downloadXlsx = async (rows: (string | number | null | undefined)[][], fileName: string, opts: { sheetName?: string; widths?: number[] } = {}) => {
-  const zip = new JSZip();
-  const sheetName = (opts.sheetName || 'Sheet1').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31);
-  const widths = opts.widths || (rows[0] || []).map((_, c) => Math.min(80, Math.max(10, ...rows.slice(0, 200).map((r) => String(r[c] ?? '').length + 2))));
-  const sheetRows = rows
-    .map((r, ri) => {
-      const cells = r
-        .map((v, ci) => {
-          if (v == null || v === '') return '';
-          const ref = `${colLetter(ci)}${ri + 1}`;
-          const style = ri === 0 ? ' s="1"' : ' s="2"';
-          if (typeof v === 'number') return `<c r="${ref}"${style}><v>${v}</v></c>`;
-          return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${escXml(String(v))}</t></is></c>`;
-        })
-        .join('');
-      return `<row r="${ri + 1}">${cells}</row>`;
-    })
-    .join('');
-  zip.file(
-    '[Content_Types].xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`
-  );
-  zip.file(
-    '_rels/.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`
-  );
-  zip.file(
-    'xl/workbook.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`
-  );
-  zip.file(
-    'xl/_rels/workbook.xml.rels',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`
-  );
-  zip.file(
-    'xl/styles.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border/><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf><xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>`
-  );
-  const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
-  zip.file(
-    'xl/worksheets/sheet1.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${sheetRows}</sheetData></worksheet>`
-  );
-  saveBlob(await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${safeFileName(fileName)}.xlsx`);
 };

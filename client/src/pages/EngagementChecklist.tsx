@@ -15,7 +15,7 @@ import { ClientLogo } from '../components/ClientLogo';
 import { GuidedDocsDialog } from '../components/GuidedDocs';
 import { checklistPath } from '../utils/links';
 import { procedureTitle, STATUS_STYLE, statusLabel } from '../utils/checklist';
-import { readSheetRows, namesFromRows, downloadXlsx } from '../utils/sheet';
+import { readSheetRows, namesFromRows } from '../utils/sheet';
 import { formatAmount } from '../utils/trialBalance';
 import { TrialBalanceImport } from '../components/TrialBalanceImport';
 import {
@@ -25,7 +25,6 @@ import {
   ChevronRight,
   FileSpreadsheet,
   Table2,
-  Download,
   MessageSquareText,
   CheckCircle2,
   AlertCircle,
@@ -47,7 +46,7 @@ import {
   ArrowUp,
   ArrowDown,
   ListPlus,
-  FileDown,
+  FileUp,
   BookOpenCheck,
   Heading,
   GripVertical,
@@ -708,29 +707,6 @@ export const EngagementChecklist: React.FC = () => {
       fail(err, 'Could not read that file.');
     }
   };
-  const exportList = async () => {
-    const name = (id?: number | null) => (users || []).find((u) => u.user_id === id)?.name || '';
-    const rows: (string | number)[][] = [['Heading', 'Ref', 'Checklist', 'Status', 'Performed By', 'Reviewed By', 'Sub checklists', 'Hidden']];
-    categories.forEach((c) =>
-      c.items.forEach((wi) =>
-        rows.push([
-          c.name,
-          refOf(wi),
-          titleOf(wi),
-          statusLabel(wi.status || 'Not Started'),
-          wi.performer?.name || name(wi.performed_by),
-          wi.reviewer?.name || name(wi.reviewed_by),
-          (wi.sub_items || []).filter((s: any) => !s.parent_sub_id).length,
-          wi.is_hidden || c.hidden ? 'Yes' : '',
-        ])
-      )
-    );
-    await downloadXlsx(rows, `${engagement?.client?.client_name || 'Client'} - ${engagement?.audit_type?.audit_name || 'Checklist'}`, {
-      sheetName: 'Checklist',
-      widths: [34, 10, 70, 18, 22, 22, 14, 8],
-    });
-  };
-
   const totalQueries = (workingItems || []).reduce((n, wi) => n + (wi.sub_items || []).filter((s: any) => s.query_comment && s.query_comment.trim()).length, 0);
   const sectionOf = (name: string) => (meta?.sections || []).find((s) => s.category === name);
   const selectedRows = visibleRows.filter((r) => selected.has(r.working_id));
@@ -750,7 +726,7 @@ export const EngagementChecklist: React.FC = () => {
   const listMin = 130 + LIST_COLS.reduce((n, c) => n + (colW(c.key) || 260), 0);
   const moreItems: MenuItem[] = [
     { label: 'View trial balance', icon: Scale, onSelect: () => navigate(`/engagements/${engagementId}/trial-balance`) },
-    { label: tbSummary ? 'Change trial balance' : 'Import trial balance', icon: FileDown, onSelect: () => setShowTbImport(true) },
+    { label: tbSummary ? 'Change trial balance' : 'Import trial balance', icon: FileUp, onSelect: () => setShowTbImport(true) },
     { divider: true },
     ...(canArrange
       ? ([
@@ -765,7 +741,6 @@ export const EngagementChecklist: React.FC = () => {
           },
         ] as MenuItem[])
       : []),
-    { label: 'Export to Excel', icon: FileDown, onSelect: exportList },
     ...(canArrange && tbSummary ? ([{ divider: true }, { label: 'Remove trial balance', icon: Trash2, danger: true, onSelect: () => setConfirmRemoveTb(true) }] as MenuItem[]) : []),
   ];
 
@@ -913,16 +888,6 @@ export const EngagementChecklist: React.FC = () => {
             <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-medium">
               <MessageSquareText className="w-3.5 h-3.5" /> {totalQueries} open {totalQueries === 1 ? 'query' : 'queries'}
             </span>
-          )}
-          {/limited review/i.test(engagement?.audit_type?.audit_name || '') && (
-            <a
-              href="/Book1.xlsx"
-              download="Limited_Review_Audit_Checklist_Book1.xlsx"
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white text-slate-700 hover:bg-slate-50 border border-slate-300 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Book1.xlsx</span>
-            </a>
           )}
         </div>
       </div>

@@ -1,6 +1,5 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../services/api';
 
 export const REDIRECT_KEY = 'auditflow_redirect_after_login';
 
@@ -81,27 +80,6 @@ export const LinkifiedText: React.FC<{ text: string; className?: string }> = ({ 
       })}
     </span>
   );
-};
-
-/** Opens a file served by an authenticated API endpoint in a new tab. */
-export const openProtectedFile = async (apiPath: string, fileName: string) => {
-  const win = window.open('', '_blank');
-  try {
-    const res = await api.get(apiPath.replace(/^\/api/, ''), { responseType: 'blob' });
-    const blobUrl = URL.createObjectURL(res.data);
-    if (win) {
-      win.location.href = blobUrl;
-    } else {
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = fileName;
-      a.click();
-    }
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-  } catch (e) {
-    if (win) win.close();
-    throw e;
-  }
 };
 
 export const formatBytes = (n?: number | null) => {

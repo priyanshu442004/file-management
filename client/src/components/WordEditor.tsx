@@ -24,11 +24,9 @@ import {
   FileText,
   FileSpreadsheet,
   Upload,
-  Download,
   X,
   Lock,
   Loader2,
-  ChevronDown,
 } from 'lucide-react';
 import { sanitizeHtml, plainToHtml, looksLikeHtml, isBlankHtml } from './RichText';
 
@@ -144,14 +142,13 @@ export const WordEditor: React.FC<{
   onSwitchToExcel?: () => void;
   onClose: () => void;
   onImport?: (file: File) => Promise<string>;
-  onDownload?: () => void;
   notice?: React.ReactNode;
   busy?: boolean;
   /** third line of the title bar (what this document is) */
   info?: React.ReactNode;
   /** shows "Unsaved changes" in the title bar */
   dirty?: boolean;
-}> = ({ title, subtitle, badge, fields, onChange, actions, statusBar, onSwitchToExcel, onClose, onImport, onDownload, notice, busy, info, dirty }) => {
+}> = ({ title, subtitle, badge, fields, onChange, actions, statusBar, onSwitchToExcel, onClose, onImport, notice, busy, info, dirty }) => {
   const initial = useMemo(() => Object.fromEntries(fields.map((f) => [f.key, f.singleLine ? f.value || '' : toEditorHtml(f.value || '')])), []); // eslint-disable-line react-hooks/exhaustive-deps
   const valuesRef = useRef<Record<string, string>>({ ...initial });
   const [words, setWords] = useState(() => Object.values(initial).reduce((n, v) => n + wordsIn(v), 0));
@@ -161,7 +158,6 @@ export const WordEditor: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
-  const [dlOpen, setDlOpen] = useState(false);
   const [hover, setHover] = useState<[number, number]>([0, 0]);
   const mainKey = (fields.find((f) => f.main && f.editable) || fields.find((f) => f.editable && !f.singleLine))?.key;
 
@@ -342,35 +338,6 @@ export const WordEditor: React.FC<{
               {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />} Import
             </button>
           </>
-        )}
-        {onDownload && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setDlOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 text-xs font-semibold hover:bg-white/10 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" /> Download <ChevronDown className="w-3 h-3" />
-            </button>
-            {dlOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setDlOpen(false)} />
-                <div className="absolute right-0 mt-1 z-20 w-64 bg-white text-slate-700 rounded-xl border border-slate-200 shadow-xl p-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDlOpen(false);
-                      onDownload();
-                    }}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50 cursor-pointer"
-                  >
-                    <div className="font-semibold">Word document (.docx)</div>
-                    <div className="text-[10px] text-slate-500">Everything on the page, including unsaved edits</div>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
         )}
         {actions}
         <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer">

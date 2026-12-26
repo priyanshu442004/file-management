@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Briefcase, Building2, ChevronLeft, ChevronRight, Download, FileCheck, TrendingUp, Users, X } from 'lucide-react';
+import { Briefcase, Building2, ChevronLeft, ChevronRight, FileCheck, TrendingUp, Users, X } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { AUDIT_TRAIL_ROLES } from '@shared/types';
@@ -217,7 +217,7 @@ const insightsOf = (d: Data) => {
   return out.slice(0, 5);
 };
 
-const Overview: React.FC<{ d: Data; print?: boolean; onClient: (c: Client) => void }> = ({ d, print, onClient }) => {
+const Overview: React.FC<{ d: Data; onClient: (c: Client) => void }> = ({ d, onClient }) => {
   const all = d.summary.checklists;
   const active = d.engagements.filter((e) => e.status !== 'Completed');
   const byId = new Map(d.engagements.map((e) => [e.engagement_id, e]));
@@ -225,7 +225,7 @@ const Overview: React.FC<{ d: Data; print?: boolean; onClient: (c: Client) => vo
   const planned = active.length ? Math.round(active.reduce((n, e) => n + e.total_days, 0) / active.length) : 0;
   const most = Math.max(1, ...d.onboarding.map((m) => m.count));
   const phases = [...d.phaseBreakdown, ...(d.otherPhase ? [d.otherPhase] : [])];
-  const schedule = print ? active : active.slice(0, 4);
+  const schedule = active.slice(0, 4);
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 max-lg:[&>*:last-child]:col-span-2">
@@ -328,9 +328,9 @@ const Overview: React.FC<{ d: Data; print?: boolean; onClient: (c: Client) => vo
         </Card>
 
         <Card title="Client portfolio" note={plural(d.summary.clientsCount, 'client')}>
-          <div className={`space-y-2.5 -mr-2 pr-2 ${print ? '' : 'max-h-[340px] overflow-y-auto'}`}>
+          <div className="space-y-2.5 -mr-2 pr-2 max-h-[340px] overflow-y-auto">
             {d.clientsList.length === 0 && <p className="text-sm text-slate-500">No clients yet.</p>}
-            {(print ? d.clientsList.slice(0, 4) : d.clientsList).map((c) => {
+            {d.clientsList.map((c) => {
               const e = c.engagement_id ? byId.get(c.engagement_id) : undefined;
               return (
                 <button
@@ -358,7 +358,6 @@ const Overview: React.FC<{ d: Data; print?: boolean; onClient: (c: Client) => vo
                 </button>
               );
             })}
-            {print && d.clientsList.length > 4 && <p className="text-xs text-slate-500">and {plural(d.clientsList.length - 4, 'more client')}</p>}
           </div>
         </Card>
       </div>
@@ -445,7 +444,7 @@ const STAGE_COLOR = [
 
 type Pick = { id: number | null; setId: (id: number) => void };
 
-const Timeline: React.FC<{ d: Data; print?: boolean } & Pick> = ({ d, print, id, setId }) => {
+const Timeline: React.FC<{ d: Data } & Pick> = ({ d, id, setId }) => {
   const list = [...d.engagements].sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed'));
   const e = list.find((x) => x.engagement_id === id) || list.find((x) => x.days_left >= 0) || list[0];
   if (!e)
@@ -467,11 +466,6 @@ const Timeline: React.FC<{ d: Data; print?: boolean } & Pick> = ({ d, print, id,
       title={`Engagement timeline (${d.max_days}-day window)`}
       note="Indicative phase windows inside the plan. The shaded part is the buffer."
       action={
-        print ? (
-          <span className="text-sm font-semibold text-slate-800">
-            {e.client.client_name} · {e.audit_name}
-          </span>
-        ) : (
         <select
           aria-label="Engagement shown on the timeline"
           value={e.engagement_id}
@@ -484,7 +478,6 @@ const Timeline: React.FC<{ d: Data; print?: boolean } & Pick> = ({ d, print, id,
             </option>
           ))}
         </select>
-        )
       }
     >
       <ScrollTable>
@@ -555,10 +548,10 @@ const initials = (n: string) =>
     .map((x) => x.charAt(0).toUpperCase())
     .join('');
 
-const Workload: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
+const Workload: React.FC<{ d: Data }> = ({ d }) => {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const rows = open || print ? d.workload : d.workload.slice(0, 8);
+  const rows = open ? d.workload : d.workload.slice(0, 8);
   const sum = (k: 'total' | 'notStarted' | 'inProgress' | 'completed' | 'reviewed') => d.workload.reduce((n, u) => n + u[k], 0);
   const total = sum('total');
   const progress = total === d.summary.checklists.total ? d.summary.checklists.percent : total ? Math.round(d.workload.reduce((n, u) => n + u.percent * u.total, 0) / total) : 0;
@@ -645,7 +638,7 @@ const Workload: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
           </table>
         </ScrollTable>
       )}
-      {!print && d.workload.length > 8 && (
+      {d.workload.length > 8 && (
         <button type="button" onClick={() => setOpen((o) => !o)} className="mt-3 text-xs font-semibold text-blue-700 hover:underline cursor-pointer">
           {open ? 'Show fewer' : `Show all ${d.workload.length}`}
         </button>
@@ -656,7 +649,7 @@ const Workload: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
 
 const RING = ['border-blue-600', 'border-purple-600', 'border-emerald-600', 'border-amber-500'];
 
-const Activity: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
+const Activity: React.FC<{ d: Data }> = ({ d }) => {
   const { user } = useAuth();
   const next = d.engagements.filter((e) => e.status !== 'Completed' && e.days_left >= 0)[0];
   const done = d.summary.checklists.completed + d.summary.checklists.reviewed;
@@ -677,7 +670,7 @@ const Activity: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
       <Card
         title="Recent activity and review trail"
         action={
-          !print && user && AUDIT_TRAIL_ROLES.includes(user.role as any) ? (
+          user && AUDIT_TRAIL_ROLES.includes(user.role as any) ? (
             <Link to="/audit-trail" className="shrink-0 text-xs font-semibold text-blue-700 hover:underline">
               View all
             </Link>
@@ -733,11 +726,11 @@ const Activity: React.FC<{ d: Data; print?: boolean }> = ({ d, print }) => {
   );
 };
 
-const Team: React.FC<{ d: Data; print?: boolean } & Pick> = ({ d, print, id, setId }) => (
+const Team: React.FC<{ d: Data } & Pick> = ({ d, id, setId }) => (
   <div className="space-y-5">
-    <Timeline d={d} print={print} id={id} setId={setId} />
-    <Workload d={d} print={print} />
-    <Activity d={d} print={print} />
+    <Timeline d={d} id={id} setId={setId} />
+    <Workload d={d} />
+    <Activity d={d} />
   </div>
 );
 
@@ -832,50 +825,11 @@ const ClientDialog: React.FC<{ client: Client; engagement?: Engagement; maxDays:
   );
 };
 
-/** Both pages laid out for paper; the browser's print window saves them as a PDF. */
-const PrintCopy: React.FC<{ d: Data; onDone: () => void } & Pick> = ({ d, onDone, id, setId }) => {
-  useEffect(() => {
-    const title = document.title;
-    document.title = `Audit Dashboard ${new Date().toLocaleDateString('en-CA')}`;
-    window.addEventListener('afterprint', onDone);
-    const t = setTimeout(() => window.print(), 250);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener('afterprint', onDone);
-      document.title = title;
-    };
-  }, [onDone]);
-  const head = (page: number) => (
-    <div className="flex items-end justify-between border-b border-slate-300 pb-3 mb-5">
-      <div>
-        <h1 className="text-[22px] font-semibold text-slate-900">360° Audit Dashboard</h1>
-        <p className="text-xs text-slate-500">As of {fmt(Date.now())}</p>
-      </div>
-      <span className="text-xs text-slate-500">Page {page} of 2</span>
-    </div>
-  );
-  return createPortal(
-    <div id="dashboard-print">
-      <div>
-        {head(1)}
-        <Overview d={d} print onClient={() => undefined} />
-      </div>
-      <div className="break-before-page">
-        {head(2)}
-        <Team d={d} print id={id} setId={setId} />
-      </div>
-    </div>,
-    document.body
-  );
-};
-
 export const Dashboard: React.FC = () => {
   const { user } = useAuth();
   const [page, setPage] = useState<1 | 2>(1);
   const [client, setClient] = useState<Client | null>(null);
-  const [printing, setPrinting] = useState(false);
   const [shown, setShown] = useState<number | null>(null); // engagement on the timeline
-  const stopPrint = React.useCallback(() => setPrinting(false), []);
   const closeClient = React.useCallback(() => setClient(null), []);
   const { data, isLoading, error, refetch } = useQuery<Data>({
     queryKey: ['dashboardMetrics'],
@@ -914,14 +868,6 @@ export const Dashboard: React.FC = () => {
             {page === 1 ? 'Clients, engagements and progress' : 'Timeline, team workload and open decisions'} as of {fmt(Date.now())}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setPrinting(true)}
-          title="Print or save both pages as a PDF"
-          className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[13px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 cursor-pointer"
-        >
-          <Download className="w-4 h-4" /> PDF
-        </button>
       </div>
 
       {page === 1 ? <Overview d={data} onClient={setClient} /> : <Team d={data} id={shown} setId={setShown} />}
@@ -956,7 +902,6 @@ export const Dashboard: React.FC = () => {
           onClose={closeClient}
         />
       )}
-      {printing && <PrintCopy d={data} onDone={stopPrint} id={shown} setId={setShown} />}
     </div>
   );
 };

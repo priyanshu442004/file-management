@@ -30,7 +30,7 @@ import { useStoredSizes } from './ColumnResize';
 import { numberOf, showCalc, showNumber, toNumber } from '../utils/tableCalc';
 import { AttachmentPreview } from './AttachmentPreview';
 import { WordEditor } from './WordEditor';
-import { exportDocx, importDocx } from '../utils/docx';
+import { importDocx } from '../utils/docx';
 import { uploadAttachment, formatSize, fetchAttachmentBlob, isExcelName, isWordName, MAX_ATTACHMENT_BYTES } from '../utils/attachments';
 
 const ExcelView = lazy(() => import('./ExcelView'));
@@ -386,7 +386,7 @@ const AttachmentWordEditor: React.FC<{
         baseline.current = h;
         setHtml(h);
       } catch {
-        setError('Could not open this Word file. You can still download it.');
+        setError('Could not open this Word file.');
       }
     })();
   }, [att.attachment_id, att.file_name]);
@@ -418,13 +418,6 @@ const AttachmentWordEditor: React.FC<{
     return () => document.removeEventListener('keydown', onKey);
   });
   const close = () => (current.current !== baseline.current ? setConfirm(true) : onClose());
-  const download = async () => {
-    try {
-      await exportDocx({ title: clientName, subtitle: pointName, sections: [{ html: current.current }], fileName: att.file_name.replace(/\.[^.]+$/, '') });
-    } catch {
-      onToast('error', 'Could not create the Word file.');
-    }
-  };
 
   if (html === null)
     return createPortal(
@@ -464,7 +457,6 @@ const AttachmentWordEditor: React.FC<{
           force((n) => n + 1);
         }}
         onClose={close}
-        onDownload={download}
         actions={
           <button
             type="button"

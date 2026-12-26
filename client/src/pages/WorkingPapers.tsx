@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom';
 import api from '../services/api';
 import { AuditEngagementDTO, canRemove } from '@shared/types';
 import { useAuth } from '../context/AuthContext';
-import { checklistPath, formatBytes, openProtectedFile } from '../utils/links';
+import { AttachmentPreview } from '../components/AttachmentPreview';
+import { checklistPath, formatBytes } from '../utils/links';
 import {
   Search,
   FileUp,
@@ -14,7 +15,7 @@ import {
   FileImage,
   File as FileIcon,
   Trash2,
-  ExternalLink,
+  Eye,
   CheckCircle2,
   AlertCircle,
   X,
@@ -82,6 +83,8 @@ export const WorkingPapers: React.FC = () => {
     );
   }, [documents, searchTerm]);
 
+  const [viewing, setViewing] = useState<any | null>(null);
+
   const uploadFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (!clientId || list.length === 0) return;
@@ -99,18 +102,6 @@ export const WorkingPapers: React.FC = () => {
     } finally {
       setUploading(false);
       if (fileInput.current) fileInput.current.value = '';
-    }
-  };
-
-  const openDoc = async (d: any) => {
-    try {
-      if (d.source === 'Checklist') {
-        window.open(d.download_url, '_blank', 'noopener');
-      } else {
-        await openProtectedFile(d.download_url, d.file_name);
-      }
-    } catch {
-      setNotice({ type: 'error', message: 'Could not open the document.' });
     }
   };
 
@@ -265,7 +256,7 @@ export const WorkingPapers: React.FC = () => {
                       <td className="py-3 px-4">
                         <button
                           type="button"
-                          onClick={() => openDoc(d)}
+                          onClick={() => setViewing(d)}
                           className="flex items-center gap-2 text-left text-slate-900 font-medium hover:text-blue-700 cursor-pointer"
                         >
                           {iconFor(d.file_name)}
@@ -294,10 +285,10 @@ export const WorkingPapers: React.FC = () => {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => openDoc(d)}
+                            onClick={() => setViewing(d)}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
                           >
-                            <ExternalLink className="w-3 h-3" /> Open
+                            <Eye className="w-3 h-3" /> Open
                           </button>
                           {!isPartner ? null : confirmDelete === d.key ? (
                             <>
@@ -335,6 +326,15 @@ export const WorkingPapers: React.FC = () => {
             </table>
           </ScrollTable>
         </>
+      )}
+      {viewing && (
+        <AttachmentPreview
+          name={viewing.file_name}
+          mime={viewing.mime_type}
+          sizeText={formatBytes(viewing.file_size)}
+          load={async () => (await api.get(viewing.download_url.replace(/^\/api/, ''), { responseType: 'blob' })).data}
+          onClose={() => setViewing(null)}
+        />
       )}
     </div>
   );

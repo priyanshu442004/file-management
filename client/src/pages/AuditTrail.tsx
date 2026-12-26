@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollTable } from '../components/ScrollTable';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import api from '../services/api';
-import { Search, Download, ChevronLeft, ChevronRight, RotateCcw, MapPin, Globe } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, RotateCcw, MapPin, Globe } from 'lucide-react';
 
 const ACTION_STYLE = (action: string) => {
   if (/DELETE|REMOVE|REJECT/.test(action)) return 'bg-red-50 text-red-700 border-red-200';
@@ -69,7 +69,6 @@ export const AuditTrail: React.FC = () => {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
-  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search), 350);
@@ -98,49 +97,6 @@ export const AuditTrail: React.FC = () => {
   const total: number = data?.total || 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const exportCsv = async () => {
-    setExporting(true);
-    try {
-      const p = new URLSearchParams(params);
-      p.set('page', '1');
-      p.set('page_size', '200');
-      const all: any[] = [];
-      let pg = 1;
-      // fetch up to 2,000 rows matching the current filters
-      while (pg <= 10) {
-        p.set('page', String(pg));
-        const res = (await api.get(`/audit-trail?${p.toString()}`)).data;
-        all.push(...res.data);
-        if (all.length >= res.total || res.data.length === 0) break;
-        pg++;
-      }
-      const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [
-        ['Date & Time', 'User', 'Role', 'Action', 'Module', 'Record ID', 'IP Address', 'Location', 'Location from', 'Details'],
-        ...all.map((l) => [
-          new Date(l.timestamp).toLocaleString('en-IN'),
-          l.actor?.name,
-          l.actor?.role,
-          prettyAction(l.action),
-          moduleName(l.entity_type),
-          l.entity_id,
-          l.ip_address,
-          l.location,
-          l.location_source === 'device' ? 'Shared by the user' : l.location_source === 'ip' ? 'IP address (approximate)' : '',
-          l.details,
-        ]),
-      ];
-      const blob = new Blob([rows.map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `audit-trail-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    } finally {
-      setExporting(false);
-    }
-  };
-
   const resetFilters = () => {
     setSearch('');
     setEntityType('ALL');
@@ -156,14 +112,6 @@ export const AuditTrail: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h1 className="text-[22px] font-semibold tracking-tight text-slate-900">Audit Trail</h1>
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={exporting || total === 0}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-        >
-          <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : 'Export CSV'}
-        </button>
       </div>
 
       {/* Filters */}

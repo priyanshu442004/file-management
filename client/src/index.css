@@ -69,19 +69,6 @@ body {
 /* Excel grid kept mounted behind the Word view: hide every part of it, scrollbars included */
 .excel-hidden, .excel-hidden * { visibility: hidden !important; }
 
-/* Dashboard PDF: only the print copy is put on paper, with its colours */
-#dashboard-print { display: none; }
-@media print {
-  body:has(> #dashboard-print) { background: #fff; }
-  body:has(> #dashboard-print) > *:not(#dashboard-print) { display: none !important; }
-  /* paper is narrower than the lg breakpoint, so set the wide layout here; zoom fits each half on one sheet */
-  #dashboard-print .lg\:grid-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  #dashboard-print .lg\:grid-cols-5 > * { grid-column: auto !important; }
-  #dashboard-print .lg\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #dashboard-print { display: block; zoom: 0.66; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-}
-@page { size: A3 landscape; margin: 10mm; }
-
 /* Checklist cards: a short fade when another checklist is chosen */
 @keyframes cards-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: no-preference) { .cards-in { animation: cards-in 0.2s ease-out; } }
